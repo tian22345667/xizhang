@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">汐账</string>
+    <string name="accessibility_service_label">汐账自动记账</string>
+    <string name="accessibility_service_description">用于识别微信、支付宝、云闪付、淘宝闪购、淘宝、拼多多、京东、高德打车的支付成功页面，自动记录消费并打开汐账确认。只在本机处理页面文字与支付截图，不联网、不上传。</string>
+</resources>

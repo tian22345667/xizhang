@@ -1,0 +1,237 @@
+package com.xizhang.ledger;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Pure-Java parsing of a payment-success screen (kept Android-free so it can be unit tested). */
+public final class PaymentScreenParser {
+    private PaymentScreenParser() {}
+
+    private static final String[] TARGETS = {
+        "com.tencent.mm",              // 微信
+        "com.eg.android.AlipayGphone", // 支付宝
+        "com.unionpay",                // 云闪付
+        "me.ele",                      // 淘宝闪购（原饿了么）
+        "com.taobao.taobao",           // 淘宝
+        "com.xunmeng.pinduoduo",       // 拼多多
+        "com.jingdong.app.mall",       // 京东
+        "com.autonavi.minimap"         // 高德打车
+    };
+
+    private static final Pattern LABEL_AMOUNT = Pattern.compile(
+        "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额|合计|总计)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+    private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
+        "[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+    private static final Pattern YUAN_AMOUNT = Pattern.compile(
+        "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*元");
+    private static final Pattern PURE_AMOUNT = Pattern.compile(
+        "^[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)$");
+
+    private static final String[] SUCCESS_WORDS = {
+        "支付成功", "付款成功", "支付完成", "付款完成", "交易成功", "已支付", "已付款"
+    };
+    /**
+     * 收款/退款到账页面（钱进账）：微信「你已收款，资金已存入零钱」、转账被收下后的详情页、
+     * 退款成功等。只认明确的到账字样（已收款/收款到账/收款成功/已到账/已存入零钱…），
+     * 不会把支付成功页里的「收款方」当成收入；「对方已收」是付款方视角，另行排除。
+     */
+    private static final String[] INCOME_WORDS = {
+        "你已收款", "已收款", "收款到账", "收款成功", "已收钱",
+        "资金已存入零钱", "已存入零钱", "已存入余额",
+        "退款成功", "已退款", "退款到账", "已退回",
+        "到账成功", "到账提醒", "收款提醒", "已收到", "收到一笔", "收款入账"
+    };
+    /**
+     * 支付宝/微信「账单详情」里的收款描述：朋友转账到余额宝「商品说明 转账收款到余额宝」、
+     * 收钱码/二维码收款、红包到账等。这类词也会出现在收钱码/理财等普通页面，所以必须同时
+     * 带账单上下文（交易成功 / 账单详情 / 订单号 / 创建时间）才算到账，避免误记。
+     */
+    private static final String[] BILL_INCOME_WORDS = {
+        "转账收款", "转账到余额", "收款到余额宝", "收款到余额", "收钱码收款", "收款码收款",
+        "二维码收款", "收款码到账", "红包到账", "收到红包"
+    };
+    private static final String[] FAIL_WORDS = {
+        "支付失败", "付款失败", "交易失败", "交易关闭", "支付取消", "取消支付",
+        "确认付款", "立即支付", "请输入支付密码", "请输入密码", "待支付", "等待付款", "未支付", "订单已关闭"
+    };
+    /**
+     * 购物 App（淘宝闪购/淘宝/拼多多/京东）付完款后的页面可能写「下单成功 / 订单提交成功」
+     * 而不是「支付成功」。故意不含单独的「交易成功」——订单列表里的旧订单会写这个词。
+     */
+    private static final String[] ORDER_SUCCESS_WORDS = {
+        "下单成功", "订单提交成功", "已下单", "订单已提交", "支付成功", "付款成功",
+        "支付完成", "付款完成", "已支付", "已付款"
+    };
+    private static final String[] DISCOUNT_WORDS = {
+        "优惠", "立减", "红包", "抵扣", "折扣", "积分", "手续费", "原价", "省", "返现", "满减", "券"
+    };
+    private static final String[] BALANCE_WORDS = {
+        "余额", "零钱", "银行卡", "花呗", "信用", "额度", "可用"
+    };
+
+    public static boolean isTargetPackage(String pkg) {
+        if (pkg == null) return false;
+        for (String t : TARGETS) if (t.equals(pkg)) return true;
+        return false;
+    }
+
+    private static boolean containsAny(String text, String[] words) {
+        for (String w : words) if (text.contains(w)) return true;
+        return false;
+    }
+
+    private static String compact(String raw) {
+        return raw == null ? "" : raw.replaceAll("[\\s\\u00a0]+", "");
+    }
+
+    private static final Pattern OCR_Y = Pattern.compile("(?<![A-Za-z0-9])[Yy](?=\\s*[0-9])");
+    private static final Pattern OCR_UNIT = Pattern.compile("[半羊](?=\\s*[0-9])");
+
+    /**
+     * Fix common OCR confusions of the currency symbol before parsing. Tesseract often reads
+     * "¥0.01" as "Y0.01" / "￥0.01" / "半0.00", which the strict currency regexes would miss.
+     */
+    public static String normalizeOcr(String raw) {
+        if (raw == null) return null;
+        String s = raw.replace('￥', '¥');
+        s = OCR_UNIT.matcher(s).replaceAll("¥");
+        s = OCR_Y.matcher(s).replaceAll("¥");
+        // "收款" is sometimes read as 收坎 / 收欵; keep the merchant text right.
+        s = s.replace("收坎", "收款").replace("收欵", "收款");
+        return s;
+    }
+
+    private static boolean isDiscountLine(String s) {
+        return containsAny(s, DISCOUNT_WORDS);
+    }
+
+    private static boolean isBalanceLine(String s) {
+        return containsAny(s, BALANCE_WORDS);
+    }
+
+    private static String cleanNumber(String n) {
+        if (n == null) return null;
+        String v = n.replace(",", "").trim();
+        // reject a trailing dot or strange fragments; regex already limits to 1-2 decimals
+        try {
+            double d = Double.parseDouble(v);
+            if (!(d > 0d) || d > 100000000d || Double.isNaN(d) || Double.isInfinite(d)) return null;
+        } catch (Exception e) {
+            return null;
+        }
+        return v;
+    }
+
+    /** Extract the paid amount from a page's text; null when no reliable amount is present. */
+    public static String extractAmount(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        String[] lines = raw.split("\\r?\\n");
+
+        // 1) explicit amount labels are the most reliable
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty()) continue;
+            Matcher m = LABEL_AMOUNT.matcher(s);
+            if (m.find()) {
+                String v = cleanNumber(m.group(1));
+                if (v != null) return v;
+            }
+        }
+
+        // 2) currency-prefixed values, skipping discount / balance lines
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            Matcher m = CURRENCY_AMOUNT.matcher(s);
+            if (m.find()) {
+                String v = cleanNumber(m.group(1));
+                if (v != null) return v;
+            }
+        }
+
+        // 3) "xx元" values
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            Matcher m = YUAN_AMOUNT.matcher(s);
+            if (m.find()) {
+                String v = cleanNumber(m.group(1));
+                if (v != null) return v;
+            }
+        }
+
+        // 4) a standalone number line (the big amount is sometimes rendered without a symbol)
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            Matcher m = PURE_AMOUNT.matcher(s);
+            if (m.matches()) {
+                String num = m.group(1);
+                // require a decimal point or a short integer to avoid picking order ids / years
+                if (num.contains(".") || num.length() <= 6) {
+                    String v = cleanNumber(num);
+                    if (v != null) return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 外卖/闪购类 H5 订单页：付完款后不一定写「支付成功」，可能写「下单成功」「订单已提交」。
+     * 同样要求没有待支付/失败字样并且能取到金额，只在支付 App 返回后的 OCR 窗口里使用。
+     */
+    public static boolean isOrderPlacedSuccess(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        if (containsAny(s, FAIL_WORDS)) return false;
+        if (!containsAny(s, ORDER_SUCCESS_WORDS)) return false;
+        return extractAmount(raw) != null;
+    }
+
+    /**
+     * Alipay old-bill detail pages say 「交易成功」; that word alone must not book a record, so
+     * Alipay tree scans require a real success phrase (or 「转账成功」).
+     */
+    private static final String[] ALIPAY_STRONG_SUCCESS_WORDS = {
+        "支付成功", "付款成功", "支付完成", "付款完成", "转账成功", "已支付", "已付款"
+    };
+
+    public static boolean isAlipaySuccess(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        if (containsAny(s, FAIL_WORDS)) return false;
+        if (!containsAny(s, ALIPAY_STRONG_SUCCESS_WORDS)) return false;
+        return extractAmount(raw) != null;
+    }
+
+    /** True when the page is a completed 收款 / 退款到账 (money in) page with a usable amount. */
+    public static boolean isIncomeSuccess(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        // 付款方详情页会写「对方已收款 / 收款方已收到」，那是自己付出去的钱，不是进账
+        if (s.contains("对方已收") || s.contains("收款方已收")) return false;
+        // 「转账成功」是付款方的转账结果（有的会随一句「对方已收」），不单独算进账；
+        // 收款方页面通常带 已收款/收款到账/已存入/到账成功 等字样。
+        if (containsAny(s, FAIL_WORDS)) return false;
+        boolean billLike = s.contains("交易成功") || s.contains("账单详情") || s.contains("订单号")
+                || s.contains("创建时间");
+        boolean strong = containsAny(s, INCOME_WORDS);
+        boolean bill = billLike && containsAny(s, BILL_INCOME_WORDS);
+        if (!strong && !bill) return false;
+        return extractAmount(raw) != null;
+    }
+
+    /** True when the page looks like a completed payment page with a usable amount. */
+    public static boolean isPaymentSuccess(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        if (containsAny(s, FAIL_WORDS)) return false;
+        if (!containsAny(s, SUCCESS_WORDS)) return false;
+        return extractAmount(raw) != null;
+    }
+}

@@ -1,0 +1,20 @@
+# 构建产物与中间文件
+android/build/
+android/assets/web/
+*.idsig
+
+# 签名密钥（绝不入库）
+keystore/
+*.jks
+*.keystore
+*.pem
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# 本地临时
+_tmp/
+node_modules/

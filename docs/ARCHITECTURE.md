@@ -1,0 +1,117 @@
+# 汐账 · 技术架构与自动记账原理
+
+本文写给想读源码 / 改规则 / 适配新 App 的人。界面与数据结构都是普通前端代码，难点在「自动记账」这一块。
+
+## 1. 总览
+
+```
+┌──────────────────────────── 一台 Android 手机 ────────────────────────────┐
+│                                                                            │
+│  ┌──────────────┐   无障碍事件 / 截屏    ┌──────────────────────────────┐  │
+│  │ 支付宝/微信/… │ ───────────────────▶ │ LedgerAccessibilityService   │  │
+│  └──────────────┘                        │  · 事件闸门（只认支付相关页）  │  │
+│                                          │  · 读屏文本扫描 / 调度截屏 OCR │  │
+│                                          │  · PaymentScreenParser 判定    │  │
+│                                          │  · 跨 App 去重 → 写待处理队列  │  │
+│                                          └──────────────┬───────────────┘  │
+│                                                         │ SharedPreferences │
+│  ┌──────────────────────────────┐                        ▼                   │
+│  │ MainActivity (WebView 壳)     │◀── JS Bridge `XiZhang` ── consumeAccess…  │
+│  │  · 内嵌 web/ 网页界面          │                                           │
+│  │  · 导出/导入/分享/通知/设置桥   │                                           │
+│  └──────────────────────────────┘                                           │
+│         │ file:///android_asset/web/index.html                              │
+│         ▼                                                                   │
+│  web/app.js + parser.js + style.css + index.html（数据存 localStorage）      │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+一句话：**原生无障碍服务负责「看到」支付结果；网页界面负责「记下来」**。两者通过一个很小的 JS Bridge 传递一段「待记账文本 + 金额 + 时间」。
+
+## 2. 文件结构
+
+```
+xizhang-github/
+├── web/                        网页版界面（也是 APK 里的 assets/web）
+│   ├── index.html              页面骨架：账单 / 日历 / 报告 / 资产 + 弹层
+│   ├── app.js                  状态、渲染、记账/账户/预算逻辑、自动记账桥接
+│   ├── parser.js               文本解析：金额、商户、分类、日期时间、通知
+│   ├── style.css               全部样式（含银行卡面、清水池日历、图表）
+│   ├── icon.png / icons/*.png  界面图标
+│   └── index.html              网页版可单独在桌面浏览器打开（手动记账）
+├── android/
+│   ├── AndroidManifest.xml     包名 com.xizhang.ledger，versionCode/versionName
+│   ├── src/com/xizhang/ledger/
+│   │   ├── MainActivity.java           WebView + Bridge（JS ↔ 原生）
+│   │   ├── LedgerAccessibilityService.java  无障碍服务：事件闸门、读屏、OCR 调度、去重
+│   │   ├── PaymentScreenParser.java   界面文本 → 是否支付/收款成功、金额、App 判定
+│   │   ├── PaymentOcr.java            本机离线 OCR（Tesseract，截屏 → 文字）
+│   │   ├── LedgerNotificationService.java  通知监听（备用记账来源）
+│   │   └── LedgerGuardService.java    前台保活服务
+│   ├── src/com/google/android/accessibility/selecttospeak/SelectToSpeakService.java
+│   │                            无障碍服务的「壳」（沿用系统里已存在且 MIUI 信任的组件名）
+│   ├── res/                    资源：图标、无障碍配置、字符串
+│   ├── assets/tessdata/        离线 OCR 语言模型（chi_sim）
+│   ├── libs/                   Tesseract4Android jar + arm64-v8a 的 .so
+│   ├── tools/append_dex.py, append_libs.py  构建时把 dex / .so 追加进 APK
+│   └── build.ps1               构建脚本（aapt2 → javac → d8 → 追加 → 对齐 → 签名）
+├── release/                    预构建 APK（作者密钥签名）
+├── screenshots/                演示截图
+├── icon_512.png                应用图标源图（512×512）
+├── LICENSE / THIRD_PARTY_NOTICES.md / docs/ARCHITECTURE.md
+```
+
+## 3. 自动记账流程
+
+1. **事件来源**：无障碍服务开启后收到 `TYPE_WINDOW_STATE_CHANGED`（切到新页面）与 `TYPE_WINDOW_CONTENT_CHANGED`（页面内容变了）。服务里只对这些包名感兴趣（`res/xml/accessibility_service_config.xml` 的 `packageNames`）：
+   微信 `com.tencent.mm`、支付宝 `com.eg.android.AlipayGphone`、云闪付 `com.unionpay`、饿了么 `me.ele`、淘宝 `com.taobao.taobao`、拼多多 `com.xunmeng.pinduoduo`、京东 `com.jingdong.app.mall`、高德 `com.autonavi.minimap`。
+2. **闸门**（`LedgerAccessibilityService`）：不是所有页面都读。
+   - 支付宝/云闪付/高德：只「收银台 / 支付结果 / 账单详情」这类页（activity 名/阶段词判断），高德另加「从支付 App 返回窗口」与 OCR 兜底；
+   - 微信：只在支付/收款相关页面（`.remittance.`、`.wallet.` 等）时截屏 OCR；微信 8.0.81+ 起读屏节点被清空，所以微信以 OCR 为主；
+   - 淘宝/淘宝闪购/拼多多/京东：只有「支付完成后 25 秒内回到购物 App」或购物 App 自己的收银台/结果页 activity 才截屏 OCR，**历史订单不补记**；
+   - 饿了么：收银台/结果页读屏。
+3. **取文本**：优先读无障碍节点树里所有可见文本（`readActiveScreen`）；读不到 / 需要兜底时，用 `AccessibilityService.takeScreenshot` 截屏 → `PaymentOcr`（Tesseract 离线 OCR）→ 文本。
+4. **判定**（`PaymentScreenParser`）：
+   - `extractAmount(raw)`：按「实付/付款金额/支付金额/交易金额/订单金额/合计/总计」等标签取数，退化为「带 ¥ 的金额」「纯数字金额」，过滤订单号/时间/卡号等误命中；
+   - 成功词：`isPaymentSuccess`（支付成功/付款成功/支付完成/付款完成/已支付/已付款）、`isAlipaySuccess`（支付宝/高德，强成功词，单「交易成功」不算）、`isOrderPlacedSuccess`（下单成功/订单已提交 等，供购物 App 用）；
+   - 收入词：`isIncomeSuccess`——`INCOME_WORDS`（你已收款/已收款/收款到账/收款成功/已收钱/存入零钱/退款成功/已退款…）或「账单详情上下文 + `BILL_INCOME_WORDS`（转账收款/收款到余额宝/收钱码收款/二维码收款/红包到账…）」；同时要求有金额，并排除「对方已收/收款方已收/待确认收款」等反向文案；
+   - 退款 / 收款 / 支付做互斥判断，避免把「对方已收款」当收入。
+5. **去重与上报**：`firePayload` 在服务内做跨 App 20 秒同金额去重；结果写入 `SharedPreferences("xizhang_access")` 的 `pending`。网页端 `pullAccessPayment()`（定时 + 事件触发）调用 Bridge `consumeAccessibility()` 取走，`handleAccessPayload()` 解析后：
+   - 在同 `(app, 金额, 文本, 日期, 时间)` 已存在时跳过（重开同一张账单页不会重复记）；
+   - 自动猜账户（`guessAccountId`：按 App 名/文本猜 支付宝/微信/云闪付/银行卡…，猜不到=不关联）；
+   - 弹「已自动记账」确认卡（`#sheetTxn`，标题「已自动记账」，可改金额/分类/账户/日期/时间/备注），点保存才真正入账并更新账户余额；
+   - 弹层不点保存直接关掉 = 不记。
+6. **通知 / 粘贴 / 分享（备用）**：`LedgerNotificationService` 监听的通知文本经 `parser.js` 的 `parseNotification` 解析；用户也可以把支付文本粘贴或从别的 App 分享文本/图片进汐账（`MainActivity` 的 `SEND` intent-filter），手动确认后记账。
+
+## 4. 网页端（`web/`）
+
+- **页面**：`#pageBill` 账单（本月支出/收入/结余、近 7 日柱状图、明细，支持按月切换与全部/支出/收入筛选）；`#pageCal` 日历（清水池月历：周一起始，每日显示支出，收入日显示 `+x`；点某天看当天流水，水波纹动效）；`#pageReport` 报告（支出+环比、收入/结余/日均、月预算进度、分类环形图、商户 Top6、近 6 个月双柱）；`#pageAssets` 资产（净资产/总资产/总负债 + 账户卡面列表，24 个银行/渠道品牌自动配色与徽标，名字里带「招商银行」「工行」「支付宝」「微信」等会自动匹配，写「尾号 1234」显示尾号；编辑账户弹层内实时预览卡面）。
+- **记账弹层** `#sheetTxn`：支出/收入分段、金额、商户/来源、分类图标九宫格、入账账户 chips、日期时间、备注、保存/删除；自动记账时标题为「已自动记账」。
+- **账户余额联动**：`applyAccountDelta(txn, +1/−1)`——支出减、收入加；编辑账目先回滚旧值再应用新值；删除账目回滚；删除账户会清空关联账目的 `accountId`。
+- **存储键**（`localStorage`）：`xizhang.transactions.v1`、`xizhang.accounts.v1`、`xizhang.settings.v1`、`xizhang.notify.seen.v1`。设置含 `autoNotify`、`autoAccess`、`monthlyBudget`。
+- **解析规则**（`parser.js`）：`EXPENSE_CATS` / `INCOME_CATS` 分类正则（餐饮/交通/购物/日用/娱乐/医疗/住房/通讯/学习/人情/其他 等）；`extractMerchant` 噪声过滤；`parsePayment` 判 income/expense 与分类；`parseNotification`。
+- **原生桥**（`window.XiZhang`，仅 App 内存在）：`hasAccessibilityAccess`、`isAccessibilityConnected`、`getAccessLog`、`clearAccessLog`、`openAppSettings`、`setAutoAccess`、`openAccessibilitySettings`、`consumeAccessibility`、`hasNotificationAccess`、`openNotificationAccess`、`pullNotifications`、`openAppDetails`、`exportFile`/`shareText` 等（见 `MainActivity.Bridge`）。
+- **网页版单独运行**：桌面浏览器直接打开 `web/index.html` 可手动记账、看日历/报告/资产（没有自动记账与原生导出）。
+
+## 5. 数据与隐私
+
+- 不注册、不登录、无云同步；全部账目/账户/设置都在本机 WebView 的 `localStorage`，卸载即清。
+- App 代码里没有任何网络请求（`web/` 与 `android/src/` 均无 fetch/HttpURLConnection 调用）；`AndroidManifest.xml` 里保留的 `INTERNET` 权限是 WebView 壳的历史配置，目前未被使用。
+- 无障碍只读取上述包名 App 的界面文字用于识别支付结果；截屏只用于本机 OCR，不保存、不上传（`PaymentOcr` 识别后即回收 bitmap）。
+- 导出备份走系统文件选择器 / 分享，由用户自己决定存到哪里。
+
+## 6. 调试与排障
+
+- 应用内：设置 → 自动记账 → 查看日志（`getAccessLog`），或 `adb logcat -s XiZhang`（服务诊断日志 tag 也是 `XiZhang`）：`W 包名 页面 支付页=?`（切页闸门）、`SCAN 包名 … 跳过(非支付页) …`（被闸门拦）、`OCRTEXT …` / `SCAN … 成功=… 金额=…`（识别结果）、`C×n 门控=…`（内容变化是否放行）。
+- 自动记账漏记排查顺序：①无障碍是否连着（顶部「自动记账中」）→ ②日志里有没有该页面的 `W`/`SCAN 跳过` → ③`OCRTEXT` 里有没有金额与成功词 → ④成功词/activity 名是否要放行 → ⑤是否被去重吃掉。
+- 常被系统清掉授权：MIUI/HyperOS 上对汐账 `am force-stop` / 强行停止会清掉无障碍授权，需用户手动重开（设置 → 更多设置 → 辅助功能 → 通用 → 已下载的应用 → 汐账）；小米还需「后台弹出界面」权限允许自动弹出的确认卡。
+- 构建：`android/build.ps1`，见 README「从源码构建」。
+
+## 7. 想加一个新 App 的自动记账？
+
+1. `res/xml/accessibility_service_config.xml` 的 `packageNames` 加包名；
+2. `PaymentScreenParser.isTargetPackage` 加包名；
+3. `LedgerAccessibilityService` 里为它加「哪些 activity/阶段算支付成功页」的判断与 OCR 兜底（参照微信/淘宝分支），成功词按需加到 `PaymentScreenParser`；
+4. `web/app.js` 的 `ACCESS_APP_NAMES` / `SHOP_OCR_PKGS` 加来源名与猜账户规则；
+5. `web/parser.js` 的分类正则补商户关键词（一般「购物/餐饮/交通」已覆盖）；
+6. 用日志确认：进 App 首页不误报 → 走一遍真实支付 → 到账/支付结果页能弹「已自动记账」。

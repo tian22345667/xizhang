@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f3f6f5">
+<meta name="color-scheme" content="light only">
+<title>汐账</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="pages">
+    <!-- 账单页 -->
+    <section class="page active" id="pageBill">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-mark" src="icon.png" alt="汐账">
+          <div>
+            <div class="brand-name">汐账</div>
+            <div class="brand-sub" id="todayText">今天</div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button class="auto-pill" id="autoPill" type="button"><span class="dot"></span><span id="autoPillText">自动记账</span></button>
+          <button class="icon-btn" id="btnSettings" type="button" aria-label="设置">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"></path></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="month-bar">
+        <button class="month-arrow" id="prevMonth" type="button" aria-label="上个月">‹</button>
+        <div class="month-label" id="monthLabel">2026年12月</div>
+        <button class="month-arrow" id="nextMonth" type="button" aria-label="下个月">›</button>
+      </div>
+
+      <section class="hero-card">
+        <div class="hero-label">本月支出</div>
+        <div class="hero-amount" id="monthExpense">¥0.00</div>
+        <div class="hero-grid">
+          <div class="hero-cell">
+            <span class="cell-label">本月收入</span>
+            <span class="cell-value income" id="monthIncome">¥0.00</span>
+          </div>
+          <div class="hero-divider"></div>
+          <div class="hero-cell">
+            <span class="cell-label">本月结余</span>
+            <span class="cell-value" id="monthBalance">¥0.00</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card week-card">
+        <div class="week-head">
+          <div>
+            <div class="card-title">最近7日支出</div>
+            <div class="card-sub" id="weekRange">近一周</div>
+          </div>
+          <div class="week-total" id="weekTotal">¥0.00</div>
+        </div>
+        <div class="chart" id="weekChart"></div>
+      </section>
+
+      <section class="tx-section">
+        <div class="section-head">
+          <div class="section-title">明细 <span class="count-pill" id="txCount">0</span></div>
+          <div class="seg seg-light" id="filterSeg">
+            <button type="button" data-filter="all" class="on">全部</button>
+            <button type="button" data-filter="expense">支出</button>
+            <button type="button" data-filter="income">收入</button>
+          </div>
+        </div>
+        <div class="tx-list" id="txList"></div>
+        <div class="empty-state" id="txEmpty" hidden>
+          <div class="empty-icon">
+            <svg viewBox="0 0 64 64" width="54" height="54" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="12" y="9" width="40" height="48" rx="8"></rect><path d="M22 21h20M22 31h12M22 41h8"></path><path d="M42 40v10M37 45h10"></path></svg>
+          </div>
+          <div class="empty-title">这个月还没有记账</div>
+          <div class="empty-sub">开启自动记账，支付成功（或收到钱）后会自动跳到这里记好一笔；<br>也可以点下方「+」手动记一笔。</div>
+        </div>
+      </section>
+    </section>
+
+    <!-- 日历页 -->
+    <section class="page" id="pageCal">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title">日历</h1>
+          <div class="brand-sub">每一天的花销，都铺在这一池水里</div>
+        </div>
+        <div class="top-actions">
+          <button class="today-pill" id="calToday" type="button">今天</button>
+        </div>
+      </header>
+
+      <section class="cal-pool" id="calPool">
+        <div class="cal-waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="cal-head">
+          <div class="cal-month" id="calMonthTitle">12月</div>
+          <div class="cal-year" id="calYearTitle">2026年</div>
+          <div class="cal-nav">
+            <button class="cal-arrow" id="calPrev" type="button" aria-label="上个月">‹</button>
+            <button class="cal-arrow" id="calNext" type="button" aria-label="下个月">›</button>
+          </div>
+        </div>
+        <div class="cal-stats">
+          <div class="cal-stat"><span>本月支出</span><strong id="calExpense">¥0.00</strong></div>
+          <div class="cal-stat"><span>本月收入</span><strong class="income" id="calIncome">¥0.00</strong></div>
+          <div class="cal-stat"><span>笔数</span><strong id="calCount">0</strong></div>
+        </div>
+        <div class="cal-weekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div class="cal-grid" id="calGrid"></div>
+      </section>
+
+      <section class="day-card" id="calDayCard">
+        <div class="day-head">
+          <div>
+            <div class="day-title" id="calDayTitle">今天</div>
+            <div class="day-sub" id="calDaySub">0 笔</div>
+          </div>
+          <div class="day-total" id="calDayTotal"></div>
+        </div>
+        <div class="day-ticket" id="calDayList"></div>
+      </section>
+    </section>
+
+    <!-- 报告页 -->
+    <section class="page" id="pageReport">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title">报告</h1>
+          <div class="brand-sub">这个月的钱，花在哪儿了</div>
+        </div>
+        <div class="top-actions">
+          <button class="month-arrow" id="repPrev" type="button" aria-label="上个月">‹</button>
+          <div class="rep-month" id="repMonth">12月</div>
+          <button class="month-arrow" id="repNext" type="button" aria-label="下个月">›</button>
+        </div>
+      </header>
+
+      <section class="rep-hero">
+        <div class="rep-hero-top">
+          <div class="rep-label" id="repHeroLabel">12月支出</div>
+          <div class="rep-cmp" id="repCmp"></div>
+        </div>
+        <div class="rep-amount" id="repExpense">¥0.00</div>
+        <div class="rep-cells">
+          <div class="rep-cell"><span>收入</span><strong class="income" id="repIncome">¥0.00</strong></div>
+          <div class="rep-cell"><span>结余</span><strong id="repBalance">¥0.00</strong></div>
+          <div class="rep-cell"><span>日均支出</span><strong id="repDaily">¥0.00</strong></div>
+        </div>
+      </section>
+
+      <section class="card rep-card rep-budget">
+        <div class="rep-card-head">
+          <div><div class="card-title">月预算</div><div class="card-sub" id="repBudgetSub">还没有设置</div></div>
+          <button class="text-btn" id="repBudgetBtn" type="button">去设置</button>
+        </div>
+        <div id="repBudgetBody"></div>
+      </section>
+
+      <section class="card rep-card">
+        <div class="rep-card-head">
+          <div><div class="card-title">花在哪儿</div><div class="card-sub" id="repCatSub">按分类</div></div>
+        </div>
+        <div class="donut-row">
+          <div class="donut-box" id="repDonut"></div>
+          <div class="rep-legend" id="repLegend"></div>
+        </div>
+      </section>
+
+      <section class="card rep-card">
+        <div class="rep-card-head">
+          <div><div class="card-title">花在哪些地方</div><div class="card-sub" id="repMerSub">按商户</div></div>
+        </div>
+        <div class="mer-list" id="repMerchants"></div>
+      </section>
+
+      <section class="card rep-card">
+        <div class="rep-card-head">
+          <div><div class="card-title">近 6 个月</div><div class="card-sub">支出 / 收入</div></div>
+          <div class="rep-legend-inline"><span><i class="dot exp"></i>支出</span><span><i class="dot inc"></i>收入</span></div>
+        </div>
+        <div class="rep-bars" id="repBars"></div>
+      </section>
+    </section>
+
+    <!-- 资产页 -->
+    <section class="page" id="pageAssets">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title">资产</h1>
+          <div class="brand-sub">你的钱，自己记</div>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" id="btnSettings2" type="button" aria-label="设置">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"></path></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="asset-hero">
+        <div class="hero-label">净资产</div>
+        <div class="hero-amount" id="netWorth">¥0.00</div>
+        <div class="asset-split">
+          <div class="asset-split-cell"><span>总资产</span><strong id="totalAssets">¥0.00</strong></div>
+          <div class="asset-split-cell"><span>总负债</span><strong id="totalDebts">¥0.00</strong></div>
+        </div>
+      </section>
+
+      <div class="section-head asset-head">
+        <div class="section-title">我的资金 <span class="count-pill" id="acctCount">0</span></div>
+        <button class="text-btn" id="btnAddAccount" type="button">＋ 添加</button>
+      </div>
+      <div class="acct-list" id="acctList"></div>
+      <div class="empty-state small" id="acctEmpty" hidden>
+        <div class="empty-icon">
+          <svg viewBox="0 0 64 64" width="50" height="50" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 22h44v30a5 5 0 0 1-5 5H15a5 5 0 0 1-5-5z"></path><path d="M10 22l7-11h30l7 11"></path><circle cx="32" cy="38" r="5"></circle><path d="M32 33v10M29.5 35.5h4M29.5 40.5h4"></path></svg>
+        </div>
+        <div class="empty-title">还没添加资金账户</div>
+        <div class="empty-sub">把银行卡、支付宝、微信、证券账户里的钱填进来，<br>这里就能看到你的净资产。</div>
+      </div>
+      <div class="asset-tip">余额填负数表示欠款（比如信用卡）。数据只存在这台手机里。</div>
+    </section>
+  </div>
+
+  <!-- 底部导航 -->
+  <nav class="tabbar" id="tabbar">
+    <button type="button" class="tab on" data-tab="bill">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a1 1 0 0 1 1 1v15l-3-2-3 2-3-2-3 2-3-2V5a1 1 0 0 1 1-1z"></path><path d="M8 9h8M8 13h5"></path></svg>
+      <span>账单</span>
+    </button>
+    <button type="button" class="tab" data-tab="cal">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2.5"></rect><path d="M4 9.5h16M8 3.5v3M16 3.5v3"></path><circle cx="8.6" cy="13.4" r="1" fill="currentColor" stroke="none"></circle><circle cx="12" cy="13.4" r="1" fill="currentColor" stroke="none"></circle><circle cx="15.4" cy="13.4" r="1" fill="currentColor" stroke="none"></circle></svg>
+      <span>日历</span>
+    </button>
+    <button type="button" class="fab" id="btnAdd" aria-label="记一笔">
+      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+    </button>
+    <button type="button" class="tab" data-tab="report">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4"></path><path d="M4 20h16"></path><path d="M8 16v-5M12.5 16V7M17 16v-8"></path></svg>
+      <span>报告</span>
+    </button>
+    <button type="button" class="tab" data-tab="assets">
+      <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M3 8l2.5-4h13L21 8"></path><path d="M16 14h2"></path></svg>
+      <span>资产</span>
+    </button>
+  </nav>
+
+  <!-- 遮罩 -->
+  <div class="overlay" id="overlay"></div>
+
+  <!-- 账单编辑 -->
+  <section class="sheet" id="sheetTxn" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <button class="sheet-cancel" id="txnCancel" data-close="txn" type="button">取消</button>
+      <div class="sheet-title" id="txnTitle">记一笔</div>
+      <button class="sheet-save" id="txnSave" type="button">保存</button>
+    </div>
+    <div class="sheet-body">
+      <div class="seg seg-type" id="txnTypeSeg">
+        <button type="button" data-type="expense" class="on">支出</button>
+        <button type="button" data-type="income">收入</button>
+      </div>
+      <div class="amount-row">
+        <span class="yen">¥</span>
+        <input id="txnAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="txnMerchant">商户 / 来源</label>
+        <input id="txnMerchant" type="text" autocomplete="off" placeholder="比如：美团外卖、瑞幸咖啡">
+      </div>
+      <div class="field">
+        <label>分类</label>
+        <div class="chips" id="txnCats"></div>
+      </div>
+      <div class="field">
+        <label id="txnAccountLabel">付款账户（从资产扣）</label>
+        <div class="chips" id="txnAccounts"></div>
+        <div class="setting-sub" id="txnAccountHint" hidden>还没有资产账户，去「资产」页添加后记账就能自动扣余额。</div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="txnDate">日期</label>
+          <input id="txnDate" type="date">
+        </div>
+        <div class="field">
+          <label for="txnTime">时间</label>
+          <input id="txnTime" type="time">
+        </div>
+      </div>
+      <div class="field">
+        <label for="txnNote">备注</label>
+        <input id="txnNote" type="text" autocomplete="off" placeholder="可不填">
+      </div>
+      <div class="sheet-extra">
+        <button type="button" class="link-btn" id="btnFromText">从支付文本识别</button>
+        <button type="button" class="link-btn danger" id="btnDeleteTxn">删除这笔</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 资产账户编辑 -->
+  <section class="sheet" id="sheetAccount" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <button class="sheet-cancel" data-close="account" type="button">取消</button>
+      <div class="sheet-title" id="acctTitle">添加账户</div>
+      <button class="sheet-save" id="acctSave" type="button">保存</button>
+    </div>
+    <div class="sheet-body">
+      <div class="acct-preview" id="acctPreview"></div>
+      <div class="field">
+        <label for="acctName">账户名称</label>
+        <input id="acctName" type="text" autocomplete="off" placeholder="比如：招商银行、支付宝">
+        <div class="field-tip">名字里带招行 / 工行 / 建行 / 支付宝 / 微信等，会自动配对应卡面；想显示卡号尾号可写「尾号 1234」</div>
+      </div>
+      <div class="field">
+        <label>类型</label>
+        <div class="chips" id="acctTypes"></div>
+      </div>
+      <div class="field">
+        <label for="acctBalance">余额</label>
+        <input id="acctBalance" type="text" inputmode="decimal" autocomplete="off" placeholder="元；欠款填负数">
+      </div>
+      <div class="field">
+        <label for="acctNote">备注</label>
+        <input id="acctNote" type="text" autocomplete="off" placeholder="可不填">
+      </div>
+      <div class="field">
+        <button type="button" class="link-btn danger full" id="btnDeleteAcct">删除这个账户</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 粘贴文本识别 -->
+  <section class="sheet" id="sheetPaste" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <button class="sheet-cancel" data-close="paste" type="button">取消</button>
+      <div class="sheet-title">粘贴支付文本</div>
+      <button class="sheet-save" id="pasteParse" type="button">识别</button>
+    </div>
+    <div class="sheet-body">
+      <div class="field">
+        <label for="pasteText">把支付短信、账单或聊天里复制的文字贴在这里</label>
+        <textarea id="pasteText" rows="5" placeholder="例如：微信支付 已支付¥35.50 美团外卖"></textarea>
+      </div>
+      <p class="sheet-hint">只在本机解析，不联网、不上传。</p>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="sheet" id="sheetSettings" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <button class="sheet-cancel" data-close="settings" type="button">关闭</button>
+      <div class="sheet-title">自动记账设置</div>
+      <span class="sheet-save ghost"></span>
+    </div>
+    <div class="sheet-body">
+      <div class="setting-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">支付 / 收款自动记账</div>
+            <div class="setting-sub" id="accessText">检查中…</div>
+          </div>
+          <button class="primary-btn small" id="btnGrantAccess" type="button">去开启</button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">记完自动弹到前台</div>
+            <div class="setting-sub">买完东西自动跳到汐账，记好一笔，可修改或删除</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="accessToggle" checked><span></span></label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">防止被系统关掉</div>
+            <div class="setting-sub">小米/澎湃：应用到「应用信息」→ 省电策略选「无限制」、允许自启动、权限里允许「后台弹出界面」，最近任务里把汐账锁住</div>
+          </div>
+          <button class="ghost-btn small" id="btnAppInfo" type="button">应用信息</button>
+        </div>
+      </div>
+      <div class="setting-help">
+        <div class="help-title">打开「汐账自动记账」</div>
+        <ol>
+          <li>点上面的「去开启 / 去设置」，进入系统「无障碍」页面</li>
+          <li>在「已下载的应用」里找到「汐账」，打开「汐账自动记账」开关</li>
+          <li>如果系统提示「受限设置」，先在应用信息页允许受限设置</li>
+          <li>回到这里显示「已开启」，之后在微信 / 支付宝 / 云闪付 / 淘宝闪购 / 淘宝 / 拼多多 / 京东 / 高德打车付完款，汐账会自动弹出来并记好这笔；微信 / 支付宝收到钱（对方转账被收下、收款到账）或退款到账，也会自动记成一笔收入</li>
+          <li>在「资产」页添加余额账户；记一笔时选「付款账户」，保存后会从该账户余额里扣掉（收入则加到账户里）。自动记账会先帮你猜一个账户，弹层里可以改</li>
+          <li>小米/澎湃手机：设置 → 应用设置 → 应用管理 → 汐账 → 省电策略选「无限制」、自启动选「允许」，并在最近任务里锁定汐账</li>
+          <li>小米/澎湃手机：同样在「应用信息 → 权限管理」里把「后台弹出界面」设为允许（有的版本在「其他权限」里），否则能自动识别记账，但付款后汐账不会自己弹到前台</li>
+        </ol>
+        <p>它只在微信、支付宝、云闪付、淘宝闪购、淘宝、拼多多、京东、高德打车的支付成功页上识别金额和商户：支付宝、云闪付、高德打车直接读页面文字（高德在识别不到时也会截屏识字）；新版微信不再让第三方读页面文字，淘宝闪购 / 淘宝 / 拼多多 / 京东的页面也读不到文字，就在支付页自动截一张屏、在本机识别文字（截图不保存、不联网、不上传）。只看支付成功页，不点按钮、不读聊天记录、不读取密码。验证码、营销立减、余额收益、未付款页面不会记账。如果手机系统不让识别（例如其他品牌或系统限制），就在付款成功后从后台切回汐账，或用手动记一笔。收款也一样：微信「你已收款，资金已存入零钱」、支付宝收款到账、退款到账这些页面会自动记成收入（金额加到猜的微信/支付宝账户里），弹层里可以改分类和账户。</p>
+        <p>「日历」页：按天铺开这个月的花销，点某一天看当天流水；「报告」页：环形图看钱花在哪儿、商户排行、近 6 个月趋势、月预算进度；「资产」页：每个账户是一张卡，名字里带招行、工行、建行、支付宝、微信等会自动配上对应卡面，卡面右上角显示账户类型、卡号尾号（可写「尾号 1234」），点一下就能改余额或删除。</p>
+        <p>覆盖安装新版 App 后，系统会把无障碍权限关掉，需要回到这里重新打开一次。</p>
+      </div>
+      <div class="setting-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">自动记账诊断</div>
+            <div class="setting-sub">付了没记账时点「查看日志」，把下面的内容截图发我</div>
+          </div>
+          <button class="ghost-btn small" id="btnAccessLog" type="button">查看日志</button>
+        </div>
+        <pre class="diag-log" id="a11yLogText" hidden></pre>
+      </div>
+      <div class="setting-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">月预算</div>
+            <div class="setting-sub">填了之后，「报告」页会显示已花多少、还剩多少、每天可花多少</div>
+          </div>
+          <div class="budget-edit">
+            <span class="budget-yen">¥</span>
+            <input id="budgetInput" type="text" inputmode="decimal" autocomplete="off" placeholder="不设置">
+          </div>
+        </div>
+      </div>
+      <div class="setting-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">本机数据</div>
+            <div class="setting-sub" id="storageText">0 笔账目 · 0 个账户</div>
+          </div>
+          <button class="ghost-btn small" id="btnExport" type="button">导出备份</button>
+        </div>
+      </div>
+      <p class="sheet-hint center">汐账 2.2.8 · 无障碍自动记账 · 离线运行 · 不注册不登录 · 数据只留在这台手机里</p>
+    </div>
+  </section>
+
+  <div class="toast" id="toast"></div>
+</div>
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
