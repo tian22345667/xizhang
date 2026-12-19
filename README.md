@@ -55,7 +55,7 @@
 
 ## 安装（直接用）
 
-1. 下载 [`release/XiZhang-v2.2.8.apk`](release/XiZhang-v2.2.8.apk)（约 5.7 MB，arm64-v8a，Android 7.0+）。
+1. 下载 [`release/XiZhang-v2.2.8.apk`](release/XiZhang-v2.2.8.apk)（约 5.7 MB，arm64-v8a，Android 7.0+）；也可以直接到 [**Releases**](../../releases) 页面下载（`XiZhang-v2.2.8.apk`，下载直链：<https://github.com/tian22345667/xizhang/releases/download/v2.2.8/XiZhang-v2.2.8.apk>）。
 2. 手机上点开安装，过程中需要允许「安装未知来源应用」。
 3. 打开汐账 → 点顶部橙色「开启自动记账」→ 在系统里打开汐账的无障碍开关：
    - **小米 / HyperOS**：设置 → 更多设置 → 辅助功能 → 通用 → 已下载的应用 → 汐账 → 开启。另外到 应用设置 → 权限 → **后台弹出界面** → 允许（不然自动记账的确认卡弹不出来）。
