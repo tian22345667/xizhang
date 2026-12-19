@@ -186,6 +186,7 @@ xizhang-github/
 - 本项目代码以 **MIT** 许可证发布，见 [`LICENSE`](LICENSE)。
 - 离线 OCR 使用 Tesseract4Android / Tesseract / Leptonica 及 tessdata_fast 中文模型；第三方组件与素材许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 - 应用图标与界面里的鲸鱼娘插画由作者用即梦（Dreamina）AI 生成，随项目一并提供。
+- 项目由作者 **二鼠神**（[@tian22345667](https://github.com/tian22345667)）维护；开发过程中由 AI 编程助手 **DeepSeek Harness** 协助编写代码、排查自动记账适配问题与撰写文档。
 
 ## 免责声明
 
