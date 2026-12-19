@@ -3,11 +3,20 @@ android/build/
 android/assets/web/
 *.idsig
 
-# 签名密钥（绝不入库）
+# 签名密钥 / 密钥文件（绝不入库）
 keystore/
 *.jks
 *.keystore
 *.pem
+*.key
+*.p12
+*.pfx
+
+# 环境变量与本地配置（可能含 token / 口令，绝不入库）
+.env
+.env.*
+local.properties
+*.local
 
 # 编辑器 / 系统
 .vscode/

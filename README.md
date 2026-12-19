@@ -86,6 +86,24 @@
 - 导出备份通过系统文件选择器/分享完成，存到哪里由你自己决定。
 - 代码全部公开，可以自己审计、自己构建。
 
+## 安全：哪些东西绝对不要提交
+
+这个项目**不调用任何大模型 / 云服务 API**，源码里也没有 API key、账号、密码、服务器地址——所以「API 被别人拿去用」在汐账上不存在。真正要小心的只有三类：
+
+1. **签名密钥和口令**：`keystore/`、`*.jks`、`*.keystore`，以及 `android/build.ps1` 里你填过的真实口令（默认只是占位符 `changeme`，密钥缺失时会自动生成一把新的）。这些已在 `.gitignore` 里，提交不上去。
+2. **你自己的 GitHub token / 各种 API 密钥**：不要写进任何文件再提交（`.env`、笔记、脚本里都别放）。
+3. **真实账目、截图和设备信息**：截图请用演示数据；别提交自己的账单导出、带设备序列号的日志、`_tmp/` 目录。
+
+**提交前会自动检查**：仓库带了 `scripts/check-secrets.ps1` 和 git pre-commit 钩子，克隆后执行一次 `git config core.hooksPath .githooks` 就生效。它扫描 token / 私钥 / 口令 / 敏感文件名，发现可疑内容会**拦住提交**；误报可用 `git commit --no-verify` 跳过。手动检查：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-secrets.ps1
+```
+
+**万一已经推上去了**：立刻在对应平台**吊销那个 key / token**（删 git 历史不够，别人可能已经拉走），然后重写历史（`git filter-repo`）并强推。所以拿到新 key 时先想清楚它放在哪。
+
+公开仓库还建议在 GitHub 的 **Settings → Code security** 里打开 **Secret scanning** 和 **Push protection**（公开仓库免费）：它会自动识别 token、私钥等，并在推送时直接拦下来。**Push protection 不拦的东西**：你手写的口令、自建的 API 地址、`HANDOFF` 这类带真实数据的文档——所以上面几条还是得自己守。
+
 ## 从源码构建
 
 需要（均不随仓库提供）：
@@ -131,6 +149,8 @@ xizhang-github/
 │   └── build.ps1                构建脚本
 ├── release/XiZhang-v2.2.8.apk   预构建 APK（作者密钥签名）
 ├── screenshots/                 演示截图（示例数据，非真实账目）
+├── scripts/check-secrets.ps1    提交前敏感信息扫描（配合 .githooks/pre-commit）
+├── .githooks/pre-commit         克隆后 git config core.hooksPath .githooks 启用
 └── icon_512.png                 应用图标源图
 ```
 

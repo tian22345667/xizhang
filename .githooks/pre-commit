@@ -1,0 +1,8 @@
+#!/bin/sh
+# 提交前自动扫描敏感信息（启用：git config core.hooksPath .githooks）
+# 紧急跳过：git commit --no-verify
+if command -v powershell.exe >/dev/null 2>&1; then
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-secrets.ps1 || exit 1
+elif command -v pwsh >/dev/null 2>&1; then
+  pwsh -NoProfile -File scripts/check-secrets.ps1 || exit 1
+fi
