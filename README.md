@@ -21,11 +21,12 @@
 ## 功能一览
 
 - **自动记账**：支付宝、微信、云闪付、高德打车、淘宝、淘宝闪购、拼多多、京东 的支付/收款成功后自动弹确认卡（详见下表）。
-- **账单页**：本月支出/收入/结余、最近 7 日支出、明细列表（全部/支出/收入、按月切换）。
+- **账单页**：本月支出/收入/结余、最近 7 日支出、明细列表（全部/支出/收入/转账、按月切换）。
 - **日历页**：清水池月历，每天显示当日花销，点某天看当天流水；有收入的日子显示 `+收入`。
 - **报告页**：支出大数字 + 比上月、收入/结余/日均、月预算进度、「花在哪儿」环形图、商户排行 Top 6、近 6 个月支出/收入双柱。
 - **资产页**：净资产 / 总资产 / 总负债；银行卡面式账户卡（自动按银行/渠道配颜色与徽标、显示尾号、余额、本月支出），编辑账户时实时预览；记账时选账户自动联动余额。
-- **记一笔**：支出/收入切换、金额、商户、分类图标九宫格、入账账户、日期时间、备注；也支持把支付文本粘贴进来识别，或从别的 App 分享文本/图片进汐账。
+- **记一笔**：支出/收入/转账 切换、金额、商户、分类图标九宫格、入账账户、日期时间、备注；也支持把支付文本粘贴进来识别，或从别的 App 分享文本/图片进汐账。
+- **转账 / 还款**：类型选「转账」，选转出账户和转入账户即可（信用卡是负债账户，余额为负，转入=还款：欠款 -500 → -300）；转账不计入月收入/月支出，只把钱从 A 挪到 B；编辑/删除会自动回滚两边余额，删账户时相关转账的另一侧自动清空。
 - **月预算**：在报告页看「已花多少 / 还剩多少 / 每天还能花多少」，80% / 100% 进度条变色。
 - **导出备份**：JSON 备份走系统文件选择器 / 分享，不上云。
 - **诊断**：设置里可查看自动记账日志，自动记账漏记时能自己排查。
@@ -55,7 +56,7 @@
 
 ## 安装（直接用）
 
-1. 下载 [`release/XiZhang-v2.2.8.apk`](release/XiZhang-v2.2.8.apk)（约 5.7 MB，arm64-v8a，Android 7.0+）；也可以直接到 [**Releases**](../../releases) 页面下载（`XiZhang-v2.2.8.apk`，下载直链：<https://github.com/tian22345667/xizhang/releases/download/v2.2.8/XiZhang-v2.2.8.apk>）。
+1. 下载 [`release/XiZhang-v2.2.9.apk`](release/XiZhang-v2.2.9.apk)（约 5.7 MB，arm64-v8a，Android 7.0+）；也可以直接到 [**Releases**](../../releases) 页面下载（`XiZhang-v2.2.9.apk`，下载直链：<https://github.com/tian22345667/xizhang/releases/download/v2.2.8/XiZhang-v2.2.9.apk>）。
 2. 手机上点开安装，过程中需要允许「安装未知来源应用」。
 3. 打开汐账 → 点顶部橙色「开启自动记账」→ 在系统里打开汐账的无障碍开关：
    - **小米 / HyperOS**：设置 → 更多设置 → 辅助功能 → 通用 → 已下载的应用 → 汐账 → 开启。另外到 应用设置 → 权限 → **后台弹出界面** → 允许（不然自动记账的确认卡弹不出来）。
@@ -116,9 +117,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-secrets.ps1
 
 ```powershell
 # 先用环境变量或参数指定工具位置
-.\build.ps1 -Ver 2.2.8
+.\build.ps1 -Ver 2.2.9
 # 或
-.\build.ps1 -Ver 2.2.8 -Jdk "C:\Program Files\Java\jdk-17" `
+.\build.ps1 -Ver 2.2.9 -Jdk "C:\Program Files\Java\jdk-17" `
     -BuildTools "C:\Android\sdk\build-tools\35.0.0" `
     -AndroidJar "C:\Android\sdk\platforms\android-35\android.jar" `
     -Python "C:\Python312\python.exe"
@@ -147,7 +148,7 @@ xizhang-github/
 │   ├── libs/                    Tesseract4Android jar + arm64-v8a 的 .so
 │   ├── tools/                   append_dex.py / append_libs.py
 │   └── build.ps1                构建脚本
-├── release/XiZhang-v2.2.8.apk   预构建 APK（作者密钥签名）
+├── release/XiZhang-v2.2.9.apk   预构建 APK（作者密钥签名）
 ├── screenshots/                 演示截图（示例数据，非真实账目）
 ├── scripts/check-secrets.ps1    提交前敏感信息扫描（配合 .githooks/pre-commit）
 ├── .githooks/pre-commit         克隆后 git config core.hooksPath .githooks 启用

@@ -20,6 +20,13 @@ public final class PaymentScreenParser {
 
     private static final Pattern LABEL_AMOUNT = Pattern.compile(
         "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额|合计|总计)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+    /**
+     * Strong amount labels (实付 / 付款金额 / 支付金额 …) are unambiguous and win over weak
+     * summary labels (合计 / 总计), because a discount summary line like「优惠合计 ¥0.03」also
+     * contains 合计 — that once produced a 0.03 record for a ¥27.06 payment.
+     */
+    private static final Pattern STRONG_LABEL_AMOUNT = Pattern.compile(
+        "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
         "[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     private static final Pattern YUAN_AMOUNT = Pattern.compile(
@@ -127,10 +134,27 @@ public final class PaymentScreenParser {
         if (raw == null || raw.trim().isEmpty()) return null;
         String[] lines = raw.split("\\r?\\n");
 
-        // 1) explicit amount labels are the most reliable
+        // 1) explicit amount labels are the most reliable: strong labels first, then
+        //    weak「合计 / 总计」lines — but never a discount / balance summary line
+        //    (「优惠合计 ¥0.03」must not beat the real「实付 ¥27.06」).
         for (String line : lines) {
             String s = compact(line);
             if (s.isEmpty()) continue;
+            Matcher m = STRONG_LABEL_AMOUNT.matcher(s);
+            if (m.find()) {
+                String v = cleanNumber(m.group(1));
+                if (v != null) return v;
+            }
+        }
+        String prev1 = "";
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty()) { prev1 = ""; continue; }
+            boolean afterDisc = (isDiscountLine(prev1))
+                    && !STRONG_LABEL_AMOUNT.matcher(s).find();
+            boolean skip = isDiscountLine(s) || isBalanceLine(s) || afterDisc;
+            prev1 = s;
+            if (skip) continue;
             Matcher m = LABEL_AMOUNT.matcher(s);
             if (m.find()) {
                 String v = cleanNumber(m.group(1));
@@ -138,10 +162,17 @@ public final class PaymentScreenParser {
             }
         }
 
-        // 2) currency-prefixed values, skipping discount / balance lines
+        // 2) currency-prefixed values, skipping discount / balance lines and numbers that
+        //    sit right under a discount / balance label（「优惠合计」换行后的「¥0.03」）
+        String prev2 = "";
         for (String line : lines) {
             String s = compact(line);
-            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            if (s.isEmpty()) { prev2 = ""; continue; }
+            boolean afterDisc = (isDiscountLine(prev2))
+                    && !STRONG_LABEL_AMOUNT.matcher(s).find();
+            boolean skip = isDiscountLine(s) || isBalanceLine(s) || afterDisc;
+            prev2 = s;
+            if (skip) continue;
             Matcher m = CURRENCY_AMOUNT.matcher(s);
             if (m.find()) {
                 String v = cleanNumber(m.group(1));
@@ -150,9 +181,15 @@ public final class PaymentScreenParser {
         }
 
         // 3) "xx元" values
+        String prev3 = "";
         for (String line : lines) {
             String s = compact(line);
-            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            if (s.isEmpty()) { prev3 = ""; continue; }
+            boolean afterDisc = (isDiscountLine(prev3))
+                    && !STRONG_LABEL_AMOUNT.matcher(s).find();
+            boolean skip = isDiscountLine(s) || isBalanceLine(s) || afterDisc;
+            prev3 = s;
+            if (skip) continue;
             Matcher m = YUAN_AMOUNT.matcher(s);
             if (m.find()) {
                 String v = cleanNumber(m.group(1));
@@ -161,9 +198,15 @@ public final class PaymentScreenParser {
         }
 
         // 4) a standalone number line (the big amount is sometimes rendered without a symbol)
+        String prev4 = "";
         for (String line : lines) {
             String s = compact(line);
-            if (s.isEmpty() || isDiscountLine(s) || isBalanceLine(s)) continue;
+            if (s.isEmpty()) { prev4 = ""; continue; }
+            boolean afterDisc = (isDiscountLine(prev4))
+                    && !STRONG_LABEL_AMOUNT.matcher(s).find();
+            boolean skip = isDiscountLine(s) || isBalanceLine(s) || afterDisc;
+            prev4 = s;
+            if (skip) continue;
             Matcher m = PURE_AMOUNT.matcher(s);
             if (m.matches()) {
                 String num = m.group(1);

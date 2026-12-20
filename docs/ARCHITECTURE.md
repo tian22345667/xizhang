@@ -85,9 +85,9 @@ xizhang-github/
 
 ## 4. 网页端（`web/`）
 
-- **页面**：`#pageBill` 账单（本月支出/收入/结余、近 7 日柱状图、明细，支持按月切换与全部/支出/收入筛选）；`#pageCal` 日历（清水池月历：周一起始，每日显示支出，收入日显示 `+x`；点某天看当天流水，水波纹动效）；`#pageReport` 报告（支出+环比、收入/结余/日均、月预算进度、分类环形图、商户 Top6、近 6 个月双柱）；`#pageAssets` 资产（净资产/总资产/总负债 + 账户卡面列表，24 个银行/渠道品牌自动配色与徽标，名字里带「招商银行」「工行」「支付宝」「微信」等会自动匹配，写「尾号 1234」显示尾号；编辑账户弹层内实时预览卡面）。
-- **记账弹层** `#sheetTxn`：支出/收入分段、金额、商户/来源、分类图标九宫格、入账账户 chips、日期时间、备注、保存/删除；自动记账时标题为「已自动记账」。
-- **账户余额联动**：`applyAccountDelta(txn, +1/−1)`——支出减、收入加；编辑账目先回滚旧值再应用新值；删除账目回滚；删除账户会清空关联账目的 `accountId`。
+- **页面**：`#pageBill` 账单（本月支出/收入/结余、近 7 日柱状图、明细，支持按月切换与全部/支出/收入/转账筛选）；`#pageCal` 日历（清水池月历：周一起始，每日显示支出，收入日显示 `+x`；点某天看当天流水，水波纹动效）；`#pageReport` 报告（支出+环比、收入/结余/日均、月预算进度、分类环形图、商户 Top6、近 6 个月双柱）；`#pageAssets` 资产（净资产/总资产/总负债 + 账户卡面列表，24 个银行/渠道品牌自动配色与徽标，名字里带「招商银行」「工行」「支付宝」「微信」等会自动匹配，写「尾号 1234」显示尾号；编辑账户弹层内实时预览卡面）。
+- **记账弹层** `#sheetTxn`：支出/收入/转账 分段、金额、商户/来源、分类图标九宫格、入账账户 chips、日期时间、备注、保存/删除；自动记账时标题为「已自动记账」。选「转账」时隐藏分类/商户，显示「转出账户（钱从这出）」「转入账户（钱进这里）」两组 chips，记成 `type:'transfer'`（`accountId` 转出、`toAccountId` 转入、`category:'转账'`、`merchant:'A → B'`）；不计月收入/月支出，日历/报告/商户排行排除转账。
+- **账户余额联动**：`applyAccountDelta(accountId, delta)`——支出减、收入加；编辑账目先回滚旧值再应用新值；删除账目回滚；删除账户会清空关联账目的 `accountId`。转账：`applyAccountDelta(accountId, -amount)` + `applyAccountDelta(toAccountId, +amount)`（信用卡等负债账户余额为负，转入=还款）；编辑转账先回滚旧两账户再应用新；删除转账 A 加回、B 减去；删账户时 `accountId`/`toAccountId` 置空、转账行名回退「转账 · 出/入账户名 → 转入账户」。
 - **存储键**（`localStorage`）：`xizhang.transactions.v1`、`xizhang.accounts.v1`、`xizhang.settings.v1`、`xizhang.notify.seen.v1`。设置含 `autoNotify`、`autoAccess`、`monthlyBudget`。
 - **解析规则**（`parser.js`）：`EXPENSE_CATS` / `INCOME_CATS` 分类正则（餐饮/交通/购物/日用/娱乐/医疗/住房/通讯/学习/人情/其他 等）；`extractMerchant` 噪声过滤；`parsePayment` 判 income/expense 与分类；`parseNotification`。
 - **原生桥**（`window.XiZhang`，仅 App 内存在）：`hasAccessibilityAccess`、`isAccessibilityConnected`、`getAccessLog`、`clearAccessLog`、`openAppSettings`、`setAutoAccess`、`openAccessibilitySettings`、`consumeAccessibility`、`hasNotificationAccess`、`openNotificationAccess`、`pullNotifications`、`openAppDetails`、`exportFile`/`shareText` 等（见 `MainActivity.Bridge`）。

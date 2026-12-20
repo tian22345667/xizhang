@@ -58,10 +58,12 @@
     return Number(s);
   }
   function validCat(type, cat) {
+    if (type === 'transfer') return '转账';
     const list = type === 'income' ? INCOME_CATS : EXPENSE_CATS;
     return list.some((c) => c.id === cat) ? cat : (type === 'income' ? '其他收入' : '其他');
   }
   function catMeta(cat, type) {
+    if (type === 'transfer') return { id: '转账', icon: '⇄' };
     const list = type === 'income' ? INCOME_CATS : EXPENSE_CATS;
     return list.find((c) => c.id === cat) || { id: cat || '其他', icon: '🐚' };
   }
@@ -75,14 +77,15 @@
       if (!Array.isArray(arr)) return [];
       return arr.filter((t) => t && typeof t === 'object').map((t) => ({
         id: String(t.id || uid()),
-        type: t.type === 'income' ? 'income' : 'expense',
+        type: t.type === 'income' ? 'income' : (t.type === 'transfer' ? 'transfer' : 'expense'),
         amount: round2(t.amount),
-        category: validCat(t.type === 'income' ? 'income' : 'expense', t.category),
+        category: validCat(t.type === 'income' ? 'income' : (t.type === 'transfer' ? 'transfer' : 'expense'), t.category),
         merchant: String(t.merchant || ''),
         date: /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? t.date : todayStr(),
         time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : '',
         note: String(t.note || ''),
         accountId: String(t.accountId || ''),
+        toAccountId: String(t.toAccountId || ''),
         source: String(t.source || 'manual'),
         rawText: String(t.rawText || '').slice(0, 600),
         hash: t.hash ? String(t.hash) : '',
@@ -112,17 +115,41 @@
     try { localStorage.setItem(ACCT_KEY, JSON.stringify(accounts)); } catch (e) { toast('保存失败，存储空间可能不够'); }
   }
   /* ————— 账目 ↔ 资产账户联动 ————— */
-  // 把一笔账目对账户余额的影响加回(sign=1)或撤销(sign=-1)；支出减余额，收入加余额。
+  // 把一笔账目对账户余额的影响加回(sign=1)或撤销(sign=-1)；支出减余额，收入加余额；转账=转出账户减、转入账户加（负债账户余额是负数，所以转到信用卡就是还款）。
   function applyAccountDelta(t, sign) {
-    if (!t || !t.accountId) return;
+    if (!t) return;
+    const s = sign || 1;
+    if (t.type === 'transfer') {
+      const amt = Number(t.amount) || 0;
+      const from = t.accountId ? accounts.find((x) => x.id === t.accountId) : null;
+      const to = t.toAccountId ? accounts.find((x) => x.id === t.toAccountId) : null;
+      if (from) from.balance = round2((Number(from.balance) || 0) - amt * s);
+      if (to) to.balance = round2((Number(to.balance) || 0) + amt * s);
+      return;
+    }
+    if (!t.accountId) return;
     const a = accounts.find((x) => x.id === t.accountId);
     if (!a) return;
-    const delta = (t.type === 'income' ? Number(t.amount) : -Number(t.amount)) * (sign || 1);
+    const delta = (t.type === 'income' ? Number(t.amount) : -Number(t.amount)) * s;
     a.balance = round2((Number(a.balance) || 0) + delta);
   }
   function accountName(id) {
     const a = accounts.find((x) => x.id === id);
     return a ? a.name : '';
+  }
+  function transferLabel(t) {
+    const from = t.accountId ? accountName(t.accountId) : '';
+    const to = t.toAccountId ? accountName(t.toAccountId) : '';
+    if (from || to) return (from || '转出账户') + ' → ' + (to || '转入账户');
+    return String(t.merchant || '');
+  }
+  function txnName(t) {
+    if (t.type === 'transfer') {
+      const label = transferLabel(t);
+      return '转账' + (label ? ' · ' + label : '');
+    }
+    const name = t.merchant && t.merchant !== t.category ? t.merchant : (t.note || t.category);
+    return name || t.category;
   }
   // 按付款文字/来源 App 猜一个扣款账户；猜不到就留空，弹层里可以手动选。
   function guessAccountId(appName, rawText) {
@@ -182,6 +209,7 @@
   let txnType = 'expense';
   let txnCat = '餐饮';
   let txnAccountId = '';
+  let txnToId = '';
   let editingAcctId = null;
   let acctType = '现金';
   let toastTimer = null;
@@ -236,7 +264,7 @@
 
     const monthTxns = txns.filter((t) => t.date.slice(0, 7) === currentMonth);
     let expense = 0, income = 0;
-    monthTxns.forEach((t) => { if (t.type === 'income') income += t.amount; else expense += t.amount; });
+    monthTxns.forEach((t) => { if (t.type === 'income') income += t.amount; else if (t.type === 'expense') expense += t.amount; });
     const balance = round2(income - expense);
     $('#monthExpense').textContent = fmtMoney(expense);
     $('#monthIncome').textContent = fmtMoney(income);
@@ -291,14 +319,16 @@
         const d = new Date(t.date + 'T00:00:00');
         const dateLabel = t.date === today ? '今天' : ((t.date === ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) ? '昨天' : ((d.getMonth() + 1) + '月' + d.getDate() + '日 周' + wk[d.getDay()]));
         const acctLabel = t.accountId ? accountName(t.accountId) : '';
-        const sub = dateLabel + (t.time ? ' ' + t.time : '') + ' · ' + escapeHtml(t.category) + (acctLabel ? ' · ' + escapeHtml(acctLabel) : '');
+        const sub = t.type === 'transfer'
+          ? dateLabel + (t.time ? ' ' + t.time : '') + ' · 转账' + (t.note ? ' · ' + escapeHtml(t.note) : '')
+          : dateLabel + (t.time ? ' ' + t.time : '') + ' · ' + escapeHtml(t.category) + (acctLabel ? ' · ' + escapeHtml(acctLabel) : '');
         const isAuto = t.source === 'auto' || t.source === 'notify' || String(t.source).indexOf('auto') === 0;
-        const name = t.merchant && t.merchant !== t.category ? t.merchant : (t.note || t.category);
+        const name = txnName(t);
         return '<div class="tx-row" data-id="' + escapeHtml(t.id) + '">' +
-          '<div class="tx-icon' + (t.type === 'income' ? ' income' : '') + '">' + meta.icon + '</div>' +
+          '<div class="tx-icon' + (t.type === 'income' ? ' income' : (t.type === 'transfer' ? ' transfer' : '')) + '">' + meta.icon + '</div>' +
           '<div class="tx-main"><div class="tx-name">' + escapeHtml(name || t.category) + (isAuto ? '<span class="badge-auto">自动</span>' : '') + '</div>' +
           '<div class="tx-sub">' + sub + '</div></div>' +
-          '<div class="tx-amount ' + t.type + '">' + (t.type === 'income' ? '+' : '-') + fmtMoney(t.amount) + '</div>' +
+          '<div class="tx-amount ' + t.type + '">' + (t.type === 'income' ? '+' : (t.type === 'transfer' ? '' : '-')) + fmtMoney(t.amount) + '</div>' +
           '</div>';
       }).join('');
     }
@@ -453,9 +483,9 @@
       const d = String(t.date || '');
       if (d.slice(0, 7) !== calMonth) return;
       const o = byDay[d] || (byDay[d] = { exp: 0, inc: 0 });
-      if (t.type === 'income') o.inc += t.amount; else o.exp += t.amount;
-      mCnt++;
-      if (t.type === 'income') mInc += t.amount; else mExp += t.amount;
+      if (t.type === 'income') { o.inc += t.amount; mInc += t.amount; mCnt++; }
+      else if (t.type === 'expense') { o.exp += t.amount; mExp += t.amount; mCnt++; }
+      // 转账只在日历上留个「有账」的点，不计入当天/当月支出收入
     });
     if (calSel && String(calSel).slice(0, 7) !== calMonth) calSel = '';
     if (!calSel) {
@@ -475,7 +505,7 @@
       const ds = y + '-' + pad2(m) + '-' + pad2(d);
       const o = byDay[ds];
       let amt = '';
-      if (o) amt = o.exp > 0 ? fmtDayAmt(o.exp) : '+' + fmtDayAmt(o.inc);
+      if (o) amt = o.exp > 0 ? fmtDayAmt(o.exp) : (o.inc > 0 ? '+' + fmtDayAmt(o.inc) : '');
       html += '<button type="button" class="cal-day' + (o ? ' has' : '') + (ds === today ? ' is-today' : '') + (ds === calSel ? ' is-sel' : '') + '" data-day="' + ds + '">' +
         '<span class="cd-num">' + d + '</span>' +
         (amt ? '<span class="cd-amt' + (o.exp > 0 ? '' : ' inc') + '">' + escapeHtml(amt) + '</span>' : '') + '</button>';
@@ -499,7 +529,7 @@
     titleEl.textContent = m + '月' + d + '日 ' + wk + (calSel === todayStr() ? ' · 今天' : '');
     const list = txnsOfDay(calSel).slice().sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
     let exp = 0, inc = 0;
-    list.forEach((t) => { if (t.type === 'income') inc += t.amount; else exp += t.amount; });
+    list.forEach((t) => { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; });
     subEl.textContent = list.length ? (list.length + ' 笔') : '';
     totalEl.textContent = list.length ? ((exp > 0 ? '-' + fmtMoney(round2(exp)) : '') + (exp > 0 && inc > 0 ? '，' : '') + (inc > 0 ? '+' + fmtMoney(round2(inc)) : '')) : '';
     if (!list.length) {
@@ -508,11 +538,12 @@
     }
     listEl.innerHTML = list.map((t) => {
       const meta = catMeta(t.category, t.type);
+      const isTr = t.type === 'transfer';
       return '<div class="day-row" data-id="' + escapeHtml(t.id) + '">' +
-        '<div class="day-icon' + (t.type === 'income' ? ' inc' : '') + '">' + (meta.icon || '🐚') + '</div>' +
-        '<div class="day-main"><div class="day-name">' + escapeHtml(t.merchant || t.category) + '</div>' +
-        '<div class="day-meta">' + escapeHtml(t.category) + (t.time ? ' · ' + escapeHtml(t.time) : '') + (t.source === 'access' || t.source === 'auto' || t.source === 'ocr' ? ' · 自动记账' : '') + '</div></div>' +
-        '<div class="day-amt ' + (t.type === 'income' ? 'income' : 'expense') + '">' + (t.type === 'income' ? '+' : '-') + fmtMoney(t.amount) + '</div></div>';
+        '<div class="day-icon' + (t.type === 'income' ? ' inc' : (isTr ? ' transfer' : '')) + '">' + (meta.icon || '🐚') + '</div>' +
+        '<div class="day-main"><div class="day-name">' + escapeHtml(txnName(t)) + '</div>' +
+        '<div class="day-meta">' + (isTr ? '转账' : escapeHtml(t.category)) + (t.time ? ' · ' + escapeHtml(t.time) : '') + (t.source === 'access' || t.source === 'auto' || t.source === 'ocr' ? ' · 自动记账' : '') + (isTr && t.note ? ' · ' + escapeHtml(t.note) : '') + '</div></div>' +
+        '<div class="day-amt ' + (t.type === 'income' ? 'income' : (isTr ? 'transfer' : 'expense')) + '">' + (t.type === 'income' ? '+' : (isTr ? '' : '-')) + fmtMoney(t.amount) + '</div></div>';
     }).join('');
   }
 
@@ -529,6 +560,7 @@
     const byCat = {}, byMer = {};
     list.forEach((t) => {
       if (t.type === 'income') { inc += t.amount; return; }
+      if (t.type === 'transfer') return;
       exp += t.amount;
       const c = t.category || '其他';
       byCat[c] = (byCat[c] || 0) + t.amount;
@@ -638,7 +670,7 @@
       let e = 0, n = 0;
       txns.forEach((t) => {
         if (String(t.date || '').slice(0, 7) !== k) return;
-        if (t.type === 'income') n += t.amount; else e += t.amount;
+        if (t.type === 'income') n += t.amount; else if (t.type === 'expense') e += t.amount;
       });
       bars.push({ k: k, m: d.getMonth() + 1, e: round2(e), i: round2(n) });
     }
@@ -710,6 +742,11 @@
 
   /* ————— 账单编辑 ————— */
   function renderTxnCats() {
+    if (txnType === 'transfer') {
+      $('#txnCats').innerHTML = '';
+      $$('#txnTypeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.type === txnType));
+      return;
+    }
     const list = txnType === 'income' ? INCOME_CATS : EXPENSE_CATS;
     if (!list.some((c) => c.id === txnCat)) txnCat = txnType === 'income' ? '其他收入' : '餐饮';
     $('#txnCats').innerHTML = list.map((c) => '<button type="button" class="chip' + (c.id === txnCat ? ' on' : '') + '" data-cat="' + escapeHtml(c.id) + '"><span class="chip-emoji">' + c.icon + '</span>' + escapeHtml(c.id) + '</button>').join('');
@@ -719,7 +756,7 @@
     const el = $('#txnAccounts');
     if (!el) return;
     const label = $('#txnAccountLabel');
-    if (label) label.textContent = txnType === 'income' ? '入账账户（加到资产）' : '付款账户（从资产扣）';
+    if (label) label.textContent = txnType === 'transfer' ? '转出账户（钱从这出）' : (txnType === 'income' ? '入账账户（加到资产）' : '付款账户（从资产扣）');
     const hint = $('#txnAccountHint');
     if (!accounts.length) {
       el.innerHTML = '';
@@ -728,12 +765,31 @@
     }
     if (hint) hint.hidden = true;
     if (txnAccountId && !accounts.some((a) => a.id === txnAccountId)) txnAccountId = '';
-    let html = '<button type="button" class="chip' + (txnAccountId === '' ? ' on' : '') + '" data-txn-acct="">不关联</button>';
+    let html = '';
+    if (txnType !== 'transfer') html += '<button type="button" class="chip' + (txnAccountId === '' ? ' on' : '') + '" data-txn-acct="">不关联</button>';
     html += accounts.map((a) => {
       const meta = acctMeta(a.type);
       return '<button type="button" class="chip' + (txnAccountId === a.id ? ' on' : '') + '" data-txn-acct="' + escapeHtml(a.id) + '"><span class="chip-icon"><img src="' + meta.icon + '" alt=""></span>' + escapeHtml(a.name) + '</button>';
     }).join('');
     el.innerHTML = html;
+  }
+  function renderTxnToAccounts() {
+    const el = $('#txnToAccounts');
+    if (!el) return;
+    if (txnToId && !accounts.some((a) => a.id === txnToId)) txnToId = '';
+    if (!accounts.length) { el.innerHTML = ''; return; }
+    el.innerHTML = accounts.map((a) => {
+      const meta = acctMeta(a.type);
+      return '<button type="button" class="chip' + (txnToId === a.id ? ' on' : '') + '" data-txn-to="' + escapeHtml(a.id) + '"><span class="chip-icon"><img src="' + meta.icon + '" alt=""></span>' + escapeHtml(a.name) + '</button>';
+    }).join('');
+  }
+  // 按类型显示/隐藏字段：转账不要商户、分类，多一个「转入账户」。
+  function syncTxnTypeFields() {
+    const tr = txnType === 'transfer';
+    const mf = $('#txnMerchantField'), cf = $('#txnCatsField'), tf = $('#txnToField');
+    if (mf) mf.hidden = tr;
+    if (cf) cf.hidden = tr;
+    if (tf) tf.hidden = !tr;
   }
 
   function openTxnSheet(txn, prefill, meta) {
@@ -742,12 +798,13 @@
     pendingRaw = (meta && meta.rawText) || (txn ? txn.rawText : '');
     pendingTitle = (meta && meta.title) || '记一笔';
     const data = txn || prefill || {};
-    txnType = data.type === 'income' ? 'income' : 'expense';
-    txnCat = validCat(txnType, data.category || (txnType === 'income' ? '其他收入' : '餐饮'));
+    txnType = data.type === 'income' ? 'income' : (data.type === 'transfer' ? 'transfer' : 'expense');
+    txnCat = txnType === 'transfer' ? '转账' : validCat(txnType, data.category || (txnType === 'income' ? '其他收入' : '餐饮'));
     // 编辑已有账目沿用它的账户；自动识别/文本识别时先按内容猜一个；手动记一笔默认不关联。
     if (txn) txnAccountId = (data.accountId && accounts.some((a) => a.id === data.accountId)) ? data.accountId : '';
     else if (prefill) txnAccountId = guessAccountId('', (meta && meta.rawText) || '');
     else txnAccountId = '';
+    txnToId = (txn && data.toAccountId && accounts.some((a) => a.id === data.toAccountId)) ? data.toAccountId : '';
     $('#txnTitle').textContent = (meta && meta.title) ? meta.title : (txn ? '编辑这笔账' : '记一笔');
     const cancelBtn = $('#txnCancel');
     if (cancelBtn) cancelBtn.textContent = (txn && meta && meta.autoSaved) ? '关闭' : '取消';
@@ -758,8 +815,10 @@
     $('#txnTime').value = data.time || timeStr();
     $('#txnNote').value = data.note || '';
     $('#btnDeleteTxn').hidden = !txn;
+    syncTxnTypeFields();
     renderTxnCats();
     renderTxnAccounts();
+    renderTxnToAccounts();
     openSheet('txn');
     if (!txn) setTimeout(() => { try { $('#txnAmount').focus(); } catch (e) {} }, 300);
   }
@@ -767,34 +826,42 @@
   function saveTxn() {
     const amount = parseAmount($('#txnAmount').value);
     if (!(amount > 0)) { toast('先填一个正确的金额'); return; }
-    const merchant = $('#txnMerchant').value.trim() || txnCat;
     const date = /^\d{4}-\d{2}-\d{2}$/.test($('#txnDate').value) ? $('#txnDate').value : todayStr();
     const time = /^\d{2}:\d{2}$/.test($('#txnTime').value) ? $('#txnTime').value : '';
     const note = $('#txnNote').value.trim();
+    if (txnType === 'transfer') {
+      if (!txnAccountId || !accounts.some((a) => a.id === txnAccountId)) { toast('选一下转出账户'); return; }
+      if (!txnToId || !accounts.some((a) => a.id === txnToId)) { toast('选一下转入账户'); return; }
+      if (txnAccountId === txnToId) { toast('转出和转入不能是同一个账户'); return; }
+    }
+    const transferTo = txnType === 'transfer' ? txnToId : '';
+    const merchant = txnType === 'transfer' ? (accountName(txnAccountId) + ' → ' + accountName(transferTo)) : ($('#txnMerchant').value.trim() || txnCat);
+    const category = txnType === 'transfer' ? '转账' : txnCat;
     if (editingTxnId) {
       const t = txns.find((x) => x.id === editingTxnId);
       if (t) {
         // 先撤销旧值对账户余额的影响，再按新值记账（改金额/改类型/改账户都能算对）
         applyAccountDelta(t, -1);
-        t.type = txnType; t.amount = round2(amount); t.category = txnCat;
+        t.type = txnType; t.amount = round2(amount); t.category = category;
         t.merchant = merchant; t.date = date; t.time = time; t.note = note;
         t.accountId = txnAccountId || '';
+        t.toAccountId = transferTo;
         applyAccountDelta(t, 1);
       }
       saveTxns(); saveAccounts();
       closeSheets(); renderAll();
-      toast('已保存修改');
+      toast(txnType === 'transfer' ? '已保存转账' : '已保存修改');
     } else {
       const tx = {
-        id: uid(), type: txnType, amount: round2(amount), category: txnCat,
-        merchant, date, time, note, accountId: txnAccountId || '', source: pendingSource || 'manual',
+        id: uid(), type: txnType, amount: round2(amount), category: category,
+        merchant, date, time, note, accountId: txnAccountId || '', toAccountId: transferTo, source: pendingSource || 'manual',
         rawText: pendingRaw || '', hash: '', createdAt: Date.now()
       };
       txns.unshift(tx);
       applyAccountDelta(tx, 1);
       saveTxns(); saveAccounts();
       closeSheets(); renderAll();
-      toast('已记一笔');
+      toast(txnType === 'transfer' ? '已记一笔转账' : '已记一笔');
     }
   }
 
@@ -1051,7 +1118,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.2.8', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.2.9', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1112,10 +1179,12 @@
     $('#acctSave').addEventListener('click', saveAcct);
     $('#txnTypeSeg').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-type]'); if (!b) return;
-      txnType = b.dataset.type === 'income' ? 'income' : 'expense';
-      txnCat = txnType === 'income' ? '其他收入' : '餐饮';
+      txnType = b.dataset.type === 'income' ? 'income' : (b.dataset.type === 'transfer' ? 'transfer' : 'expense');
+      txnCat = txnType === 'transfer' ? '转账' : (txnType === 'income' ? '其他收入' : '餐饮');
+      syncTxnTypeFields();
       renderTxnCats();
       renderTxnAccounts();
+      renderTxnToAccounts();
     });
     $('#txnCats').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-cat]'); if (!b) return;
@@ -1126,6 +1195,12 @@
       const b = e.target.closest('button[data-txn-acct]'); if (!b) return;
       txnAccountId = b.dataset.txnAcct || '';
       renderTxnAccounts();
+    });
+    const txnToEl = $('#txnToAccounts');
+    if (txnToEl) txnToEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-txn-to]'); if (!b) return;
+      txnToId = b.dataset.txnTo || '';
+      renderTxnToAccounts();
     });
     $('#acctTypes').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-acct-type]'); if (!b) return;
@@ -1191,7 +1266,10 @@
       if (!editingAcctId) return;
       accounts = accounts.filter((x) => x.id !== editingAcctId);
       let touched = false;
-      txns.forEach((t) => { if (t.accountId === editingAcctId) { t.accountId = ''; touched = true; } });
+      txns.forEach((t) => {
+        if (t.accountId === editingAcctId) { t.accountId = ''; touched = true; }
+        if (t.toAccountId === editingAcctId) { t.toAccountId = ''; touched = true; }
+      });
       if (touched) saveTxns();
       saveAccounts(); closeSheets(); renderAll(); toast('已删除账户');
     });
