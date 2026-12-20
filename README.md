@@ -183,9 +183,13 @@ xizhang-github/
 
 ## 许可证与致谢
 
-- 本项目代码以 **MIT** 许可证发布，见 [`LICENSE`](LICENSE)。
-- 离线 OCR 使用 Tesseract4Android / Tesseract / Leptonica 及 tessdata_fast 中文模型；第三方组件与素材许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-- 应用图标与界面里的鲸鱼娘插画由作者用即梦（Dreamina）AI 生成，随项目一并提供。
+- 本项目**代码与文档**以 **MIT** 许可证发布，见 [`LICENSE`](LICENSE)。
+- 离线 OCR 使用 Tesseract4Android / Tesseract / Leptonica 及 tessdata_fast 中文模型；第三方组件许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- **角色形象署名（重要）**：应用图标与界面/宣传素材里的鲸鱼娘（大肥鱼）插画是社区同人角色的二创，**不属于本项目原创**，也不在 MIT 许可范围内：
+  - 鲸鱼娘角色原型、原创 OC「溟月」：**上善无形**（[B站主页](https://space.bilibili.com/4456176)）
+  - 「女仆鲸鱼娘 / 大肥鱼」二创设计：**ZipZipPipe**（胖次狐，[B站主页](https://space.bilibili.com/4168597)）
+  - 本项目的图标/插画由作者以上述角色形象为基础、用即梦（Dreamina）等 AI 工具生成并加工（经过修改）；角色素材按 **CC BY-NC-SA 4.0（署名—非商业性使用—相同方式共享）** 使用与再分发。再分发/二创请保留两位作者署名与主页链接、注明修改、并以相同方式共享；**非商业**使用。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+  - 汐账是社区第三方软件，与 DeepSeek 官方无隶属或背书关系；若用于商业目的，请改用自己原创或已获授权的图标/插画。
 - 项目由作者 **二鼠神**（[@tian22345667](https://github.com/tian22345667)）维护；开发过程中由 AI 编程助手 **DeepSeek Harness** 协助编写代码、排查自动记账适配问题与撰写文档。
 
 ## 免责声明
