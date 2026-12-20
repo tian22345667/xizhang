@@ -68,15 +68,15 @@ xizhang-github/
 2. **闸门**（`LedgerAccessibilityService`）：不是所有页面都读。
    - 支付宝/云闪付/高德：只「收银台 / 支付结果 / 账单详情」这类页（activity 名/阶段词判断），高德另加「从支付 App 返回窗口」与 OCR 兜底；
    - 微信：只在支付/收款相关页面（`.remittance.`、`.wallet.` 等）时截屏 OCR；微信 8.0.81+ 起读屏节点被清空，所以微信以 OCR 为主；
-   - 淘宝/淘宝闪购/拼多多/京东：只有「支付完成后 25 秒内回到购物 App」或购物 App 自己的收银台/结果页 activity 才截屏 OCR，**历史订单不补记**；
+   - 淘宝/淘宝闪购/拼多多/京东：只有「支付完成后 25 秒内回到购物 App」或购物 App 自己的收银台/结果页 activity 才截屏 OCR，**历史订单不补记**；淘宝闪购的收银台不算成功，但会把收银台上 OCR 到的应付金额挂起（`pending_shop_amount`，TTL 2 分钟），等「下单成功」页出现时用这个金额入账；
    - 饿了么：收银台/结果页读屏。
 3. **取文本**：优先读无障碍节点树里所有可见文本（`readActiveScreen`）；读不到 / 需要兜底时，用 `AccessibilityService.takeScreenshot` 截屏 → `PaymentOcr`（Tesseract 离线 OCR）→ 文本。
 4. **判定**（`PaymentScreenParser`）：
-   - `extractAmount(raw)`：按「实付/付款金额/支付金额/交易金额/订单金额/合计/总计」等标签取数，退化为「带 ¥ 的金额」「纯数字金额」，过滤订单号/时间/卡号等误命中；
-   - 成功词：`isPaymentSuccess`（支付成功/付款成功/支付完成/付款完成/已支付/已付款）、`isAlipaySuccess`（支付宝/高德，强成功词，单「交易成功」不算）、`isOrderPlacedSuccess`（下单成功/订单已提交 等，供购物 App 用）；
+   - `extractAmount(raw)`：强标签（实付/付款金额/支付金额/交易金额/订单金额/消费金额）优先；弱标签（合计/总计）只在非优惠/余额行取；收银台的「使用密码 / 立即支付 / 确认付款」后金额（`CASHIER_AMOUNT`）优先于商品价；优惠/抵扣类行（优惠合计/立减/可抵/淘金币/抽奖…）跳过；退化为「带 ¥ 的金额」「纯数字金额」，过滤订单号/时间/卡号等误命中；
+   - 成功词：`isPaymentSuccess`（支付成功/付款成功/支付完成/付款完成/已支付/已付款）、`isAlipaySuccess`（支付宝/高德，强成功词，单「交易成功」不算）、`isOrderPlacedSuccess`（下单成功/订单已提交 等，供购物 App 用）；匹配前先 `stripPromo` 剥掉收银台促销语（「支付成功得绿色能量」等）；收银台页面（`isPayCashierPage`：mspcontainer/alipay/wechat/cashier/wxpay/fingerprint 等 activity 类名，或「使用密码/立即支付/确认付款/请输入支付密码/请验证指纹」文本）不触发；
    - 收入词：`isIncomeSuccess`——`INCOME_WORDS`（你已收款/已收款/收款到账/收款成功/已收钱/存入零钱/退款成功/已退款…）或「账单详情上下文 + `BILL_INCOME_WORDS`（转账收款/收款到余额宝/收钱码收款/二维码收款/红包到账…）」；同时要求有金额，并排除「对方已收/收款方已收/待确认收款」等反向文案；
    - 退款 / 收款 / 支付做互斥判断，避免把「对方已收款」当收入。
-5. **去重与上报**：`firePayload` 在服务内做跨 App 20 秒同金额去重；结果写入 `SharedPreferences("xizhang_access")` 的 `pending`。网页端 `pullAccessPayment()`（定时 + 事件触发）调用 Bridge `consumeAccessibility()` 取走，`handleAccessPayload()` 解析后：
+5. **去重与上报**：`firePayload` 在服务内做跨 App 20 秒同金额去重；结果写入 `SharedPreferences("xizhang_access")` 的 `pending`；淘宝闪购收银台金额另存 `pending_shop_amount` / `pending_shop_at`（服务重启不丢）。网页端 `pullAccessPayment()`（定时 + 事件触发）调用 Bridge `consumeAccessibility()` 取走，`handleAccessPayload()` 解析后：
    - 在同 `(app, 金额, 文本, 日期, 时间)` 已存在时跳过（重开同一张账单页不会重复记）；
    - 自动猜账户（`guessAccountId`：按 App 名/文本猜 支付宝/微信/云闪付/银行卡…，猜不到=不关联）；
    - 弹「已自动记账」确认卡（`#sheetTxn`，标题「已自动记账」，可改金额/分类/账户/日期/时间/备注），点保存才真正入账并更新账户余额；
@@ -89,7 +89,7 @@ xizhang-github/
 - **记账弹层** `#sheetTxn`：支出/收入/转账 分段、金额、商户/来源、分类图标九宫格、入账账户 chips、日期时间、备注、保存/删除；自动记账时标题为「已自动记账」。选「转账」时隐藏分类/商户，显示「转出账户（钱从这出）」「转入账户（钱进这里）」两组 chips，记成 `type:'transfer'`（`accountId` 转出、`toAccountId` 转入、`category:'转账'`、`merchant:'A → B'`）；不计月收入/月支出，日历/报告/商户排行排除转账。
 - **账户余额联动**：`applyAccountDelta(accountId, delta)`——支出减、收入加；编辑账目先回滚旧值再应用新值；删除账目回滚；删除账户会清空关联账目的 `accountId`。转账：`applyAccountDelta(accountId, -amount)` + `applyAccountDelta(toAccountId, +amount)`（信用卡等负债账户余额为负，转入=还款）；编辑转账先回滚旧两账户再应用新；删除转账 A 加回、B 减去；删账户时 `accountId`/`toAccountId` 置空、转账行名回退「转账 · 出/入账户名 → 转入账户」。
 - **存储键**（`localStorage`）：`xizhang.transactions.v1`、`xizhang.accounts.v1`、`xizhang.settings.v1`、`xizhang.notify.seen.v1`。设置含 `autoNotify`、`autoAccess`、`monthlyBudget`。
-- **解析规则**（`parser.js`）：`EXPENSE_CATS` / `INCOME_CATS` 分类正则（餐饮/交通/购物/日用/娱乐/医疗/住房/通讯/学习/人情/其他 等）；`extractMerchant` 噪声过滤；`parsePayment` 判 income/expense 与分类；`parseNotification`。
+- **解析规则**（`parser.js`）：`EXPENSE_CATS` / `INCOME_CATS` 分类正则（餐饮/交通/购物/日用/娱乐/医疗/住房/通讯/学习/人情/其他 等）；`extractMerchant` 噪声过滤（`isCardOrAccountLine` 账号/卡号/银行行、`isNoiseMerchantValue` 营销/订单文案）；`parsePayment` 判 income/expense 与分类；`parseNotification`。
 - **原生桥**（`window.XiZhang`，仅 App 内存在）：`hasAccessibilityAccess`、`isAccessibilityConnected`、`getAccessLog`、`clearAccessLog`、`openAppSettings`、`setAutoAccess`、`openAccessibilitySettings`、`consumeAccessibility`、`hasNotificationAccess`、`openNotificationAccess`、`pullNotifications`、`openAppDetails`、`exportFile`/`shareText` 等（见 `MainActivity.Bridge`）。
 - **网页版单独运行**：桌面浏览器直接打开 `web/index.html` 可手动记账、看日历/报告/资产（没有自动记账与原生导出）。
 
@@ -112,6 +112,6 @@ xizhang-github/
 1. `res/xml/accessibility_service_config.xml` 的 `packageNames` 加包名；
 2. `PaymentScreenParser.isTargetPackage` 加包名；
 3. `LedgerAccessibilityService` 里为它加「哪些 activity/阶段算支付成功页」的判断与 OCR 兜底（参照微信/淘宝分支），成功词按需加到 `PaymentScreenParser`；
-4. `web/app.js` 的 `ACCESS_APP_NAMES` / `SHOP_OCR_PKGS` 加来源名与猜账户规则；
+4. `web/app.js` 的 `ACCESS_APP_NAMES` / `SHOP_OCR_PKGS` 加来源名与猜账户规则（`guessAccountId`：购物 App 猜支付宝、微信猜微信零钱、高德猜支付宝；`handleAccessPayload` 里做商户校验与回退命名：淘宝闪购→「淘宝闪购」、高德→「高德打车」）；
 5. `web/parser.js` 的分类正则补商户关键词（一般「购物/餐饮/交通」已覆盖）；
 6. 用日志确认：进 App 首页不误报 → 走一遍真实支付 → 到账/支付结果页能弹「已自动记账」。

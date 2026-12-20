@@ -129,6 +129,53 @@ public class LedgerAccessibilityService extends AccessibilityService {
     };
     private long lastPayAppAt = 0L;
     private long shopOcrUntil = 0L;
+    /**
+     * 收银台页面上拿到的应付金额。淘宝闪购「下单成功」页不带实付金额（只有淘金币「可抵 x 元」），
+     * 所以先在收银台（使用密码/验证指纹/msp 收银台）把金额记下来，等真的「下单成功」再入账。
+     * 存进 SharedPreferences：小米下无障碍服务会被重建（2026-12-20 15:10:20 服务断开→已连接）。
+     */
+    private static final long PENDING_SHOP_TTL_MS = 120000L;
+    private static final String SP_PENDING_AMOUNT = "pending_shop_amount";
+    private static final String SP_PENDING_AT = "pending_shop_at";
+    private String pendingShopAmount = "";
+    private long pendingShopAt = 0L;
+
+    private void rememberPendingShopAmount(String amount) {
+        pendingShopAmount = amount;
+        pendingShopAt = System.currentTimeMillis();
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .putString(SP_PENDING_AMOUNT, amount).putLong(SP_PENDING_AT, pendingShopAt).commit();
+        } catch (Throwable ignored) {
+        }
+        log("收银台暂存金额 " + amount);
+    }
+
+    private String freshPendingShopAmount() {
+        long now = System.currentTimeMillis();
+        try {
+            SharedPreferences sp = getSharedPreferences("xizhang_access", Context.MODE_PRIVATE);
+            String a = sp.getString(SP_PENDING_AMOUNT, "");
+            long at = sp.getLong(SP_PENDING_AT, 0L);
+            if (!a.isEmpty() && now - at <= PENDING_SHOP_TTL_MS) {
+                pendingShopAmount = a;
+                pendingShopAt = at;
+                return a;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private void clearPendingShopAmount() {
+        pendingShopAmount = "";
+        pendingShopAt = 0L;
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .remove(SP_PENDING_AMOUNT).remove(SP_PENDING_AT).commit();
+        } catch (Throwable ignored) {
+        }
+    }
     private final ExecutorService ocrExec = Executors.newSingleThreadExecutor();
     private boolean ocrBusy = false;
     private long ocrLastStartAt = 0L;
@@ -664,7 +711,8 @@ public class LedgerAccessibilityService extends AccessibilityService {
             // list that happens to be on screen inside the window cannot book a record.
             boolean income = false;
             boolean ok;
-            if (isShopPackage(pkg)) ok = PaymentScreenParser.isOrderPlacedSuccess(norm);
+            boolean shopPkg = isShopPackage(pkg);
+            if (shopPkg) ok = PaymentScreenParser.isOrderPlacedSuccessPage(norm);
             else if (AMAP_PKG.equals(pkg)) ok = PaymentScreenParser.isAlipaySuccess(norm);
             else {
                 ok = PaymentScreenParser.isPaymentSuccess(norm);
@@ -675,8 +723,21 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 }
             }
             String amount = PaymentScreenParser.extractAmount(norm);
+            // 收银台（还没付款）：先记下应付金额，等真的「下单成功」再入账
+            boolean cashier = shopPkg && !ok && amount != null
+                    && PaymentScreenParser.isPayCashierPage(norm, cls);
+            if (cashier) rememberPendingShopAmount(amount);
+            // 淘宝闪购「下单成功」页没有实付金额（只有淘金币「可抵 0.5 元」），用收银台金额入账
+            if (ok && shopPkg) {
+                String pending = freshPendingShopAmount();
+                if (!pending.isEmpty()) {
+                    amount = pending;
+                    clearPendingShopAmount();
+                }
+            }
             log("OCR " + cls + " 耗时=" + cost + " len=" + text.length() + " 成功=" + ok
-                    + (income ? " 进账" : "") + " 金额=" + amount + " 头[" + cut(norm, 60) + "]");
+                    + (income ? " 进账" : "") + (cashier ? " 收银台" : "")
+                    + " 金额=" + amount + " 头[" + cut(norm, 60) + "]");
             if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg)) {
                 log("OCRTEXT " + pkg + " " + cut(norm, 300));
             }

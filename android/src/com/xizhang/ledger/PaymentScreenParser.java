@@ -1,5 +1,6 @@
 package com.xizhang.ledger;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,6 +21,12 @@ public final class PaymentScreenParser {
 
     private static final Pattern LABEL_AMOUNT = Pattern.compile(
         "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额|合计|总计)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+    /**
+     * 收银台页上的应付金额：淘宝/闪购的确认页会在「使用密码 / 立即支付 / 确认付款」旁标出实付金额
+     * （2026-12-20 淘宝闪购：商品区先出现 ¥2.98、收银台区才是「使用密码 ¥15.00」，取错成商品价）。
+     */
+    private static final Pattern CASHIER_AMOUNT = Pattern.compile(
+        "(?:使用密码|立即支付|确认付款)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     /**
      * Strong amount labels (实付 / 付款金额 / 支付金额 …) are unambiguous and win over weak
      * summary labels (合计 / 总计), because a discount summary line like「优惠合计 ¥0.03」also
@@ -70,7 +77,9 @@ public final class PaymentScreenParser {
         "支付完成", "付款完成", "已支付", "已付款"
     };
     private static final String[] DISCOUNT_WORDS = {
-        "优惠", "立减", "红包", "抵扣", "折扣", "积分", "手续费", "原价", "省", "返现", "满减", "券"
+        "优惠", "立减", "红包", "抵扣", "折扣", "积分", "手续费", "原价", "省", "返现", "满减", "券",
+        // 2026-12-20 淘宝闪购：下单成功页没有实付金额，淘金币「可抵 0.5 元」被当成金额（多记一笔 ¥0.5）
+        "可抵", "淘金币", "抽奖", "可抽", "领取", "再下"
     };
     private static final String[] BALANCE_WORDS = {
         "余额", "零钱", "银行卡", "花呗", "信用", "额度", "可用"
@@ -108,6 +117,17 @@ public final class PaymentScreenParser {
         return s;
     }
 
+    /**
+     * 收银台的促销文案里带「支付成功」字样——2026-12-20 淘宝闪购：支付宝收银台写着「支付成功得绿色能量5g」，
+     * 还没按密码就被当成支付成功 → 提前弹确认卡并把汐账切到前台，把付款页顶掉。匹配成功词前先删掉这类促销语。
+     */
+    private static final Pattern PROMO_SUCCESS = Pattern.compile(
+        "支付成功(?:得|获得|获|可|享|立减|领|再领|赠)[^\\s，。！？,;、]{0,12}");
+
+    private static String stripPromo(String compacted) {
+        return PROMO_SUCCESS.matcher(compacted).replaceAll("");
+    }
+
     private static boolean isDiscountLine(String s) {
         return containsAny(s, DISCOUNT_WORDS);
     }
@@ -141,6 +161,16 @@ public final class PaymentScreenParser {
             String s = compact(line);
             if (s.isEmpty()) continue;
             Matcher m = STRONG_LABEL_AMOUNT.matcher(s);
+            if (m.find()) {
+                String v = cleanNumber(m.group(1));
+                if (v != null) return v;
+            }
+        }
+        // 1b) 收银台应付金额（「使用密码 ¥15.00」）：页面里常同时出现商品标价，先取收银台那笔
+        for (String line : lines) {
+            String s = compact(line);
+            if (s.isEmpty()) continue;
+            Matcher m = CASHIER_AMOUNT.matcher(s);
             if (m.find()) {
                 String v = cleanNumber(m.group(1));
                 if (v != null) return v;
@@ -225,12 +255,39 @@ public final class PaymentScreenParser {
      * 同样要求没有待支付/失败字样并且能取到金额，只在支付 App 返回后的 OCR 窗口里使用。
      */
     public static boolean isOrderPlacedSuccess(String raw) {
+        if (!isOrderPlacedSuccessPage(raw)) return false;
+        return extractAmount(raw) != null;
+    }
+
+    /**
+     * 「下单成功」页本身（不一定带实付金额：淘宝闪购下单成功后只写「下单成功，商家已接单」+ 淘金币）。
+     * 金额由服务端用收银台暂存的实付金额补上；没有金额时调用方不应入账。
+     */
+    public static boolean isOrderPlacedSuccessPage(String raw) {
         if (raw == null) return false;
         String s = compact(raw);
         if (s.isEmpty()) return false;
+        s = stripPromo(s);
         if (containsAny(s, FAIL_WORDS)) return false;
-        if (!containsAny(s, ORDER_SUCCESS_WORDS)) return false;
-        return extractAmount(raw) != null;
+        return containsAny(s, ORDER_SUCCESS_WORDS);
+    }
+
+    /**
+     * True when the page is a payment cashier still waiting for the user (使用密码 / 验证指纹 /
+     * 内嵌支付宝 msp 收银台 …). The shop flow caches the payable amount from here, because the
+     * 「下单成功」page after the real payment carries no paid amount.
+     */
+    public static boolean isPayCashierPage(String raw, String cls) {
+        String lc = cls == null ? "" : cls.toLowerCase(Locale.US);
+        if (lc.contains("mspcontainer") || lc.contains("alipay") || lc.contains("wechat")
+                || lc.contains("tencent.mm") || lc.contains("cashier") || lc.contains("wxpay")
+                || lc.contains("fingerprint")) {
+            return true;
+        }
+        String s = compact(raw);
+        return s.contains("使用密码") || s.contains("立即支付") || s.contains("确认付款")
+                || s.contains("付款方式") || s.contains("请输入支付密码") || s.contains("请验证指纹")
+                || s.contains("正在校验指纹");
     }
 
     /**
@@ -245,6 +302,7 @@ public final class PaymentScreenParser {
         if (raw == null) return false;
         String s = compact(raw);
         if (s.isEmpty()) return false;
+        s = stripPromo(s);
         if (containsAny(s, FAIL_WORDS)) return false;
         if (!containsAny(s, ALIPAY_STRONG_SUCCESS_WORDS)) return false;
         return extractAmount(raw) != null;
@@ -257,6 +315,7 @@ public final class PaymentScreenParser {
         if (s.isEmpty()) return false;
         // 付款方详情页会写「对方已收款 / 收款方已收到」，那是自己付出去的钱，不是进账
         if (s.contains("对方已收") || s.contains("收款方已收")) return false;
+        s = stripPromo(s);
         // 「转账成功」是付款方的转账结果（有的会随一句「对方已收」），不单独算进账；
         // 收款方页面通常带 已收款/收款到账/已存入/到账成功 等字样。
         if (containsAny(s, FAIL_WORDS)) return false;
@@ -273,6 +332,7 @@ public final class PaymentScreenParser {
         if (raw == null) return false;
         String s = compact(raw);
         if (s.isEmpty()) return false;
+        s = stripPromo(s);
         if (containsAny(s, FAIL_WORDS)) return false;
         if (!containsAny(s, SUCCESS_WORDS)) return false;
         return extractAmount(raw) != null;

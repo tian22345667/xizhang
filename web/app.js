@@ -326,7 +326,7 @@
         const name = txnName(t);
         return '<div class="tx-row" data-id="' + escapeHtml(t.id) + '">' +
           '<div class="tx-icon' + (t.type === 'income' ? ' income' : (t.type === 'transfer' ? ' transfer' : '')) + '">' + meta.icon + '</div>' +
-          '<div class="tx-main"><div class="tx-name">' + escapeHtml(name || t.category) + (isAuto ? '<span class="badge-auto">自动</span>' : '') + '</div>' +
+          '<div class="tx-main"><div class="tx-name' + (t.type === 'transfer' ? ' wrap' : '') + '">' + escapeHtml(name || t.category) + (isAuto ? '<span class="badge-auto">自动</span>' : '') + '</div>' +
           '<div class="tx-sub">' + sub + '</div></div>' +
           '<div class="tx-amount ' + t.type + '">' + (t.type === 'income' ? '+' : (t.type === 'transfer' ? '' : '-')) + fmtMoney(t.amount) + '</div>' +
           '</div>';
@@ -1021,8 +1021,10 @@
     const time = parsed.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
     let merchant = String(parsed.merchant || '').trim();
     if (!merchant || /^未命名/.test(merchant)
-        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包/.test(merchant)) {
-      merchant = (type === 'income' ? (refund ? appName + '退款' : appName + '收款') : (/高德/.test(appName) ? '高德打车' : appName + '付款'));
+        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$/.test(merchant)) {
+      merchant = (type === 'income' ? (refund ? appName + '退款' : appName + '收款')
+        : (/高德/.test(appName) ? '高德打车'
+          : (/淘宝闪购/.test(appName) || (/^淘宝/.test(appName) && /闪购|外卖|急送|骑手|商家已接单/.test(rawText)) ? '淘宝闪购' : appName + '付款')));
     }
     const category = validCat(type, parsed.category || (type === 'income' ? '其他收入' : '其他'));
     const rounded = round2(amount);
@@ -1118,7 +1120,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.2.9', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.3.1', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
