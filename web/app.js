@@ -1008,25 +1008,36 @@
     const when = new Date(Number(payload.time) || Date.now());
     const rawText = String(payload.text || '').trim();
     if (!rawText) return null;
-    const parsed = P.parsePayment(rawText, { now: when }) || {};
+    // 收银台/确认订单页的上下文（Android 在「下单成功」页通过 payload.ctx 带过来）：
+    // 下单成功页只有促销语（「3元3件 下单成功 送你1元购机会」），商品名/「骑手」/「闪购」
+    // 等信息在收银台那页，用 ctx 补分类；金额仍以 payload.amount（收银台实付）为准。
+    const ctx = String(payload.ctx || '').trim();
+    const fullText = ctx ? (rawText + '\n' + ctx) : rawText;
+    const parsedRaw = P.parsePayment(rawText, { now: when }) || {};
+    const parsed = ctx ? (P.parsePayment(fullText, { now: when }) || parsedRaw) : parsedRaw;
     let amount = Number(payload.amount);
-    if (!(amount > 0)) amount = Number(parsed.amount);
+    if (!(amount > 0)) amount = Number(parsed.amount) || Number(parsedRaw.amount);
     if (!(amount > 0)) return null;
     const appName = accessAppLabel(payload.pkg);
     // 钱进账：收款到账 / 退款到账。只认明确到账字样，且排除付款方视角的「对方已收…」。
     const refund = /退款|退回/.test(rawText);
     const incomeText = /你已收款|已收款|收款到账|收款成功|已收钱|存入零钱|存入余额|退款成功|已退款|退款到账|已退回|转账收款|转账到余额|收款到余额|收钱码收款|收款码收款|二维码收款|收款码到账|红包到账|收到红包|转账到账/.test(rawText) && !/对方已收/.test(rawText);
-    const type = (parsed.type === 'income' && incomeText) ? 'income' : 'expense';
-    const date = parsed.date || ymd(when);
-    const time = parsed.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
-    let merchant = String(parsed.merchant || '').trim();
+    const type = (parsedRaw.type === 'income' && incomeText) ? 'income' : 'expense';
+    const date = parsedRaw.date || ymd(when);
+    const time = parsedRaw.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
+    let merchant = String(parsedRaw.merchant || '').trim();
     if (!merchant || /^未命名/.test(merchant)
-        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$/.test(merchant)) {
+        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$|淘金币|可抵|下单领福利|领福利|确认收货|逛逛好物|保障中|送你|购机会|领取使用|元购|元\d+件|换一换|再下|抽奖|天天红包|猜你喜欢|包邮|已售|月销|好评|加入购物车|立即购买|去领取|顺手买/.test(merchant)) {
+      // 订单通知/收银台里的「你的【店名】订单…」优先；否则按 App 兜底
+      const shopM = fullText.match(/你的【([^】]{2,24})】/);
+      const shop = shopM ? String(shopM[1]).replace(/\s+/g, '').trim() : '';
       merchant = (type === 'income' ? (refund ? appName + '退款' : appName + '收款')
-        : (/高德/.test(appName) ? '高德打车'
-          : (/淘宝闪购/.test(appName) || (/^淘宝/.test(appName) && /闪购|外卖|急送|骑手|商家已接单/.test(rawText)) ? '淘宝闪购' : appName + '付款')));
+        : (shop && shop.length >= 2 ? shop
+          : (/高德/.test(appName) ? '高德打车'
+            : (/淘宝闪购/.test(appName) || (/^淘宝/.test(appName) && /闪购|外卖|急送|骑手|商家已接单/.test(fullText)) ? '淘宝闪购' : appName + '付款'))));
     }
-    const category = validCat(type, parsed.category || (type === 'income' ? '其他收入' : '其他'));
+    // 分类用「最终商户 + 原文 + 收银台上下文」一起判：兜底商户「淘宝闪购」本身带「闪购」→ 餐饮
+    const category = validCat(type, P.inferCategory(type, merchant, fullText));
     const rounded = round2(amount);
     // 去重键用「来源 App + 金额 + 页面文本 + 日期 + 时间」，不再混入上报时刻：
     // 这样同一张账单详情（带「创建时间」）反复打开时，解析出的日期时间一致，只记一次。
@@ -1120,7 +1131,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.3.1', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.4.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';

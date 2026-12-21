@@ -32,7 +32,7 @@
     ['人情', /红包|礼金|份子|礼物|转账给|借给|人情|随礼|孝敬/],
     ['交通', /滴滴|打车|出行|地铁|公交|出租车|车费|停车|加油|充电桩|高铁|火车|12306|机票|航空|哈啰|共享单车|高德|顺风车|过路费|高速费/],
     ['娱乐', /电影|影城|游戏|steam|会员|视频|音乐|ktv|酒吧|剧本杀|密室|旅游|酒店|门票|景区|演出|爱奇艺|腾讯视频|优酷|网易云|b站|哔哩哔哩/],
-    ['餐饮', /美团|饿了么|外卖|闪购|急送|骑手|餐厅|饭店|火锅|烧烤|小吃|咖啡|奶茶|茶饮|面包|蛋糕|麦当劳|肯德基|星巴克|瑞幸|蜜雪|海底捞|华莱士|沙县|酸菜鱼|麻辣烫|米线|米粉|便当|卤味|鸭脖|食堂|食品|水果|买菜|菜市场|早餐|午餐|晚餐|夜宵|快餐|寿司|烤肉|面馆|粉店|小吃|饮品/],
+    ['餐饮', /美团|饿了么|外卖|闪购|急送|骑手|餐厅|饭店|火锅|烧烤|小吃|咖啡|奶茶|茶饮|面包|蛋糕|麦当劳|肯德基|星巴克|瑞幸|蜜雪|海底捞|华莱士|沙县|酸菜鱼|麻辣烫|米线|米粉|便当|卤味|鸭脖|食堂|食品|水果|买菜|菜市场|早餐|午餐|晚餐|夜宵|快餐|寿司|烤肉|面馆|粉店|饮品|汤包|灌汤包|小笼包|小笼|包子|煎饺|水饺|饺子|蒸饺|生煎|馄饨|云吞|烧卖|烧麦|馒头|花卷|油条|豆浆|粥|早点|点心|盖饭|盖浇|炒饭|炒面|粉丝|炸鸡|汉堡|披萨|意面|串串|烤串|凉皮|肉夹馍|手抓饼|煎饼|肠粉|煲仔饭|黄焖鸡|麻辣香锅|烤鱼|小龙虾|拉面|刀削面|拌面|牛肉面|牛肉粉|汤面|烩面|米饭|甜品|糖水|零食|饮料|矿泉水|啤酒/],
     ['日用', /日用|纸巾|洗发|沐浴|牙膏|洗衣|卫生纸|超市|便利店|盒马|五金|杂货|快递|驿站/],
     ['购物', /淘宝|天猫|京东|拼多多|唯品会|抖音电商|抖音商城|商城|服装|鞋|数码|手机|电脑|耳机|苹果|小米|华为|优衣库|无印良品|商场|百货|美妆|化妆品/]
   ];
@@ -149,13 +149,14 @@
     const candidates = [];
     function add(amount, score, sign, source) {
       if (!isFinite(amount) || amount <= 0 || amount > 1e9) return;
+      if (score < 0) return; // 纯促销行（「3元3件」「送1元购机会」）不算金额
       // 跳过明显像年份/日期/电话的纯整数
       if (Math.abs(amount - Math.round(amount)) < 1e-9 && amount >= 1900 && amount <= 2100) return;
       if (source === 'fallback-int' && amount > 1e6) return;
       candidates.push({ amount: Math.abs(amount), score: score, sign: sign || '', source: source });
     }
     const skipLineRe = /订单号|商户单号|交易单号|转账单号|流水号|编号|验证码|手机号|电话|卡号|尾号|积分|可用额度|信用额度|银行卡|账户余额|可用余额/;
-    const lowCtxRe = /余额|原价|优惠|减免|折扣|立减|节省|省了|红包|抵扣|手续费|可用|额度|积分|返现/;
+    const lowCtxRe = /余额|原价|优惠|减免|折扣|立减|节省|省了|红包|抵扣|手续费|可用|额度|积分|返现|可抵|淘金币|元购|元\d+件|抽奖|可抽|领取|再下|换一换|满减|券后/;
     const hiCtxRe = /实付|付款|支付|消费|交易|合计|总计|退款|到账|收款/;
 
     lines.forEach(function (line, idx) {
@@ -166,13 +167,16 @@
       const isIdLine = skipLineRe.test(lineNoSpaces) && !hasMoneyInLine;
       const isLow = lowCtxRe.test(lineNoSpaces);
       const isHi = hiCtxRe.test(lineNoSpaces);
+      // 下单成功页/促销行的「3元3件」「送1元购机会」「可抵3元」不是实付金额：大幅降权（整行不跳过，
+      // 因为 OCR 有时把整页并成一行，「使用密码 ¥15.00 … 换一换」会挤在同一行）
+      const isPromo = /元\d+件|元购|购机会|送\d+元|可抵|抵扣|淘金币|下单领福利|抽奖|可抽|满\d+减|券后|换一换|领取使用/.test(lineNoSpaces);
 
-      // 1) 标签金额（最可靠）
+      // 1) 标签金额（最可靠）；「使用密码 ¥20.71」是收银台应付金额（淘宝闪购收银台页）
       if (!isIdLine) {
-        const labelRe = /(实付金额|付款金额|支付金额|交易金额|订单实付|订单金额|退款金额|到账金额|收款金额|实付|合计|总计|金额)\s*:?\s*([-+]?)\s*[¥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/;
+        const labelRe = /(使用密码|立即支付|确认付款|实付金额|付款金额|支付金额|交易金额|订单实付|订单金额|退款金额|到账金额|收款金额|实付|合计|总计|金额)\s*:?\s*([-+]?)\s*[¥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/;
         const lm = rawLine.match(labelRe);
         if (lm) {
-          let score = /实付|付款|支付|交易|退款|到账|合计|总计/.test(lm[1]) ? 135 : 115;
+          let score = /实付|付款|支付|交易|退款|到账|合计|总计|使用密码|立即支付|确认付款/.test(lm[1]) ? 135 : 115;
           if (isLow) score -= 35;
           add(parseNumber(lm[3]), score, lm[2], 'label');
         }
@@ -184,6 +188,7 @@
         while ((cm = curRe.exec(rawLine))) {
           let score = 100;
           if (isLow) score -= 45;
+          if (isPromo) score -= 60;
           if (isHi) score += 18;
           const rest = rawLine.replace(cm[0], '').replace(/[\s¥￥#Y:：,.\-+]/g, '');
           if (rest.length <= 3) score += 16; // 金额单独占一行
@@ -197,6 +202,7 @@
         while ((ym = yuanRe.exec(rawLine))) {
           let score = 92;
           if (isLow) score -= 35;
+          if (isPromo) score -= 60;
           if (isHi) score += 14;
           add(parseNumber(ym[2]), score, ym[1], 'yuan');
         }
@@ -224,6 +230,7 @@
           if (val <= 0) continue;
           let score = 52;
           if (isLow) score -= 35;
+          if (isPromo) score -= 60;
           if (isHi) score += 16;
           if (/成功|支付|付款|消费|收款/.test(lineNoSpaces)) score += 10;
           add(val, score, dm[1], 'bare-decimal');
@@ -255,6 +262,10 @@
     return s;
   }
 
+  // 淘宝闪购「下单成功」页/促销活动里的营销、订单、推荐文案不是商户名
+  // （2026-12-21：15:54 的「3元3件 下单成功 送你1元购机会 领取使用」把「送你1元购机会」当成了商户）
+  const JUNK_TEXT_RE = /淘金币|可抵扣|可抵|下单领福利|领福利|确认收货|再来一单|逛逛好物|急送|保障中|商家已接单|骑手|下单成功|查看订单|积分|抵扣|送你|购机会|领取使用|元购|元\d+件|换一换|再下[\d.]+元|可抽奖|抽奖|天天红包|猜你喜欢|猜你想|为你推荐|包邮|已售|月销|好评|加入购物车|立即购买|去领取|满\d+减|券后|顺手买|餐具/;
+
   function isNoiseMerchantValue(s) {
     if (!s) return true;
     const t = s.replace(/\s+/g, '');
@@ -262,7 +273,7 @@
     if (/^(全称|名称|方|人|商户|收方|付方)$/.test(t)) return true;
     if (isCardOrAccountLine(t)) return true;
     // 淘宝闪购「下单成功」页的营销/订单文案（淘金币、急送保障、查看订单 …）
-    if (/淘金币|可抵扣|可抵|下单领福利|领福利|确认收货|再来一单|逛逛好物|急送|保障中|商家已接单|骑手|下单成功|查看订单|积分|抵扣/.test(t)) return true;
+    if (JUNK_TEXT_RE.test(t)) return true;
     if (/^(已完成|已支付|已收款|支付成功|付款成功|交易成功|收款成功|下单成功|订单提交成功|已下单|订单已提交|备餐中|商家备餐中|已接单|商家已接单|骑手已接单|待接单|待取餐|配送中|预计送达|查看订单|再来一单|去支付|当前状态|支付方式|付款方式|交易方式|立即支付|确认付款|查看详情|全部账单|账单详情|联系商家|发起群聊|添加到群聊|微信支付|支付宝|云闪付|人民币|零钱|零钱通|零钱余额|余额|银行卡|信用卡|储蓄卡|花呗|余额宝|转入|转出|资金已存入零钱|已存入零钱|七日年化|小金库|再添一笔)$/.test(t)) return true;
     if (/^\d+([.\-\/年月日:：\s]*\d*)*$/.test(t)) return true;
     if (/^[¥￥$+\-]?[0-9,]+(\.[0-9]+)?元?$/.test(t)) return true;
@@ -319,6 +330,9 @@
     if (m && !/^(你|我|他|她|对方|商家|商户)$/.test(m[1])) return cleanMerchant(m[1]);
     m = joined.match(/在([\u4e00-\u9fa5A-Za-z0-9·&]{2,24}?)(?:消费|支付|付款)/);
     if (m) return cleanMerchant(m[1]);
+    // 订单通知里的店名：「你的【XX】订单商家已接单」
+    m = joined.match(/你的【([^】]{2,24})】/);
+    if (m) return cleanMerchant(m[1]);
 
     // 兜底：挑一行像商户/商品名的
     const noiseRe = /^(微信支付|支付宝|支付成功|付款成功|交易成功|收款成功|收款到账|下单成功|订单提交成功|已下单|订单已提交|备餐中|商家备餐中|骑手已接单|商家已接单|已接单|待接单|待取餐|配送中|预计送达|查看订单|再来一单|去支付|账单详情|全部账单|已全部展示|当前状态|支付方式|付款方式|交易方式|商品说明|商品详情|订单号|商户单号|交易单号|转账单号|创建时间|付款时间|支付时间|交易时间|到账时间|转账时间|收款时间|备注|完成|详情|服务|账单|收款方|付款方|交易对方|金额|实付|实付款|已付|合计|总计|已支付|已完成|已收款|展开|收起|更多|零钱|零钱通|零钱余额|余额|银行卡|信用卡|储蓄卡|余额宝|花呗|收款|付款|转账|成功|支付|已到账|人民币|元|转入|转出|资金已存入零钱|已存入零钱|七日年化|小金库|再添一笔)$/;
@@ -330,8 +344,12 @@
       if (!s || s.length < 2 || s.length > 30) continue;
       if (noiseRe.test(s) || amountRe.test(s) || amountLineRe.test(s) || dateRe.test(s)) continue;
       if (isCardOrAccountLine(s)) continue;
+      // OCR 状态栏残片（「15:10 @ … 5 会 3 .国」）/ 以标点开头的残片（「，可至」）不是商户
+      if (/^\d{1,2}:\d{2}/.test(s)) continue;
+      if (/^[，,。.、；;：:\s]/.test(s)) continue;
+      if (/^(送至|配送至|收货地址|收货人|配送地址|备注|餐具|默认)/.test(s)) continue;
       // 淘宝闪购「下单成功」页的营销/订单文案不是商户（淘金币、急送保障、再来一单 …）
-      if (/淘金币|可抵扣|可抵|下单领福利|领福利|确认收货|再来一单|逛逛好物|急送|保障中|商家已接单|骑手|下单成功|查看订单|积分|抵扣/.test(s)) continue;
+      if (JUNK_TEXT_RE.test(s)) continue;
       if (/^[\d\s\-+¥￥:：.,，。%]+$/.test(s)) continue;
       if (skipLineReSrc && new RegExp(skipLineReSrc).test(s)) continue;
       if (/支付成功|付款成功|交易成功|收款成功|收款到账|下单成功|订单提交成功|订单已提交|已下单|备餐|已接单|待接单|待取餐|配送中|预计送达|查看订单|再来一单|全部账单|当前状态|订单详情|账单详情/.test(s)) continue;
@@ -348,7 +366,9 @@
   }
 
   function inferCategory(type, merchant, text) {
-    const hay = ((merchant || '') + ' ' + (text || '')).toLowerCase();
+    // 促销/活动文案里的「天天红包」「淘金币」等不算分类依据（否则下单成功页会被判成「人情」）
+    const hay = ((merchant || '') + ' ' + (text || '')).toLowerCase()
+      .replace(/天天红包|红包雨|淘金币|下单领福利|去领取|可抽奖|可抵扣/g, ' ');
     const rules = type === 'income' ? INCOME_RULES : EXPENSE_RULES;
     for (const r of rules) {
       if (r[1].test(hay)) return r[0];
@@ -469,6 +489,7 @@
     parsePayment: parsePayment,
     parseNotification: parseNotification,
     isPaymentNotification: isPaymentNotification,
+    inferCategory: inferCategory,
     toHalf: toHalf,
     extractDate: extractDate
   };

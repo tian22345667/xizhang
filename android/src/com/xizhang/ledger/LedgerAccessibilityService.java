@@ -137,15 +137,20 @@ public class LedgerAccessibilityService extends AccessibilityService {
     private static final long PENDING_SHOP_TTL_MS = 120000L;
     private static final String SP_PENDING_AMOUNT = "pending_shop_amount";
     private static final String SP_PENDING_AT = "pending_shop_at";
+    private static final String SP_PENDING_TEXT = "pending_shop_text";
     private String pendingShopAmount = "";
     private long pendingShopAt = 0L;
+    /** 收银台/确认订单页的整页文字：下单成功页没有商品/店铺信息，用它在 web 侧补分类/商户。 */
+    private String pendingShopText = "";
 
-    private void rememberPendingShopAmount(String amount) {
+    private void rememberPendingShopAmount(String amount, String text) {
         pendingShopAmount = amount;
+        pendingShopText = text == null ? "" : (text.length() > 1500 ? text.substring(0, 1500) : text);
         pendingShopAt = System.currentTimeMillis();
         try {
             getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
-                    .putString(SP_PENDING_AMOUNT, amount).putLong(SP_PENDING_AT, pendingShopAt).commit();
+                    .putString(SP_PENDING_AMOUNT, amount).putString(SP_PENDING_TEXT, pendingShopText)
+                    .putLong(SP_PENDING_AT, pendingShopAt).commit();
         } catch (Throwable ignored) {
         }
         log("收银台暂存金额 " + amount);
@@ -160,6 +165,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
             if (!a.isEmpty() && now - at <= PENDING_SHOP_TTL_MS) {
                 pendingShopAmount = a;
                 pendingShopAt = at;
+                pendingShopText = sp.getString(SP_PENDING_TEXT, "");
                 return a;
             }
         } catch (Throwable ignored) {
@@ -170,9 +176,10 @@ public class LedgerAccessibilityService extends AccessibilityService {
     private void clearPendingShopAmount() {
         pendingShopAmount = "";
         pendingShopAt = 0L;
+        pendingShopText = "";
         try {
             getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
-                    .remove(SP_PENDING_AMOUNT).remove(SP_PENDING_AT).commit();
+                    .remove(SP_PENDING_AMOUNT).remove(SP_PENDING_AT).remove(SP_PENDING_TEXT).commit();
         } catch (Throwable ignored) {
         }
     }
@@ -723,15 +730,18 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 }
             }
             String amount = PaymentScreenParser.extractAmount(norm);
-            // 收银台（还没付款）：先记下应付金额，等真的「下单成功」再入账
+            // 收银台（还没付款）：先记下应付金额 + 当页文字，等真的「下单成功」再入账/补分类
             boolean cashier = shopPkg && !ok && amount != null
                     && PaymentScreenParser.isPayCashierPage(norm, cls);
-            if (cashier) rememberPendingShopAmount(amount);
-            // 淘宝闪购「下单成功」页没有实付金额（只有淘金币「可抵 0.5 元」），用收银台金额入账
+            if (cashier) rememberPendingShopAmount(amount, norm);
+            // 淘宝闪购「下单成功」页没有实付金额（只有淘金币「可抵 0.5 元」），用收银台金额入账；
+            // 同时带上收银台页文字，让 web 侧从「汤包/骑手/闪购」等补出分类（商户来源不再取促销语）
+            String shopCtx = "";
             if (ok && shopPkg) {
                 String pending = freshPendingShopAmount();
                 if (!pending.isEmpty()) {
                     amount = pending;
+                    shopCtx = pendingShopText == null ? "" : pendingShopText;
                     clearPendingShopAmount();
                 }
             }
@@ -765,7 +775,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
             ocrLastPkg = pkg;
             ocrLastAmount = amount;
             ocrLastFiredAt = now;
-            firePayload(pkg, amount, norm, "ocr", now);
+            firePayload(pkg, amount, norm, "ocr", now, shopCtx);
         } catch (Throwable t) {
             log("OCR 异常 " + t.getClass().getSimpleName());
         } finally {
@@ -782,7 +792,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
      * A 淘宝闪购 payment can surface twice: Alipay's brief result page (tree scan) and the
      * 淘宝闪购 order page right after (OCR). The same amount within 20s is one purchase.
      */
-    private void firePayload(String pkg, String amount, String text, String source, long now) {
+    private void firePayload(String pkg, String amount, String text, String source, long now, String ctx) {
         if (amount != null && amount.equals(lastAnyAmount)
                 && now - lastAnyFireAt < CROSS_APP_DEDUPE_MS) {
             log("去重 跳过 " + pkg + " " + amount + "（" + ((now - lastAnyFireAt) / 1000) + "s 前已记）");
@@ -795,6 +805,9 @@ public class LedgerAccessibilityService extends AccessibilityService {
             payload.put("pkg", pkg);
             payload.put("amount", amount);
             payload.put("text", text.length() > MAX_CHARS ? text.substring(0, MAX_CHARS) : text);
+            if (ctx != null && !ctx.isEmpty()) {
+                payload.put("ctx", ctx.length() > 1500 ? ctx.substring(0, 1500) : ctx);
+            }
             payload.put("time", now);
             payload.put("source", source);
             SharedPreferences sp = getSharedPreferences("xizhang_access", Context.MODE_PRIVATE);
@@ -1040,7 +1053,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
         lastSignature = signature;
         lastFiredAt = now;
 
-        firePayload(pkg, amount, text, "accessibility", now);
+        firePayload(pkg, amount, text, "accessibility", now, "");
     }
 
     private String readActiveScreen(String pkg) {
