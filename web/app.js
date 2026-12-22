@@ -1030,9 +1030,11 @@
     let merchant = String(parsedRaw.merchant || '').trim();
     if (!merchant || /^未命名/.test(merchant)
         || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$|淘金币|可抵|下单领福利|领福利|确认收货|逛逛好物|保障中|送你|购机会|领取使用|元购|元\d+件|换一换|再下|抽奖|天天红包|猜你喜欢|包邮|已售|月销|好评|加入购物车|立即购买|去领取|顺手买|官方立减|优惠价|百亿补贴|假一赔十|破损包退|淘工厂|回来自|去购买|店铺推荐/.test(merchant)) {
-      // 订单通知/收银台里的「你的【店名】订单…」优先；否则按 App 兜底
+      // 订单通知/收银台里的「你的【店名】订单…」优先；其次「阿花煎饺店 闪购专送」这种店名；否则按 App 兜底
       const shopM = fullText.match(/你的【([^】]{2,24})】/);
-      const shop = shopM ? String(shopM[1]).replace(/\s+/g, '').trim() : '';
+      const storeM = fullText.match(/([\u4e00-\u9fa5A-Za-z0-9·&（）()]{2,12}(?:店|铺|馆|坊|轩|居|堂|记|屋|家))\s*(?:闪购专送|专送|闪购)/);
+      const shop = shopM ? String(shopM[1]).replace(/\s+/g, '').trim()
+        : (storeM ? String(storeM[1]).trim() : '');
       merchant = (type === 'income' ? (refund ? appName + '退款' : appName + '收款')
         : (shop && shop.length >= 2 ? shop
           : (/高德/.test(appName) ? '高德打车'
@@ -1146,7 +1148,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.4.1', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.4.2', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';

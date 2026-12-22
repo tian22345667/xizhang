@@ -86,6 +86,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
     private static final long CROSS_APP_DEDUPE_MS = 20000L;
     private String lastAnyAmount = "";
     private long lastAnyFireAt = 0L;
+    private String lastAnyPkg = "";
 
     // ---- OCR fallback (WeChat 8.0.81+ hides its view tree from third-party accessibility) ----
     private static final long OCR_MIN_INTERVAL_MS = 500L;
@@ -228,6 +229,54 @@ public class LedgerAccessibilityService extends AccessibilityService {
         try {
             getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
                     .remove(SP_PENDING_PAY).remove(SP_PENDING_PAY_AT).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 外卖/闪购店名（「阿花煎饺店 闪购专送」）：只在付完款后的订单详情/通知页出现，
+     * 收银台与「下单成功」页都没有。看到就暂存，下单成功入账时随 ctx 带给网页端当商户。
+     */
+    private static final String SP_PENDING_NAME = "pending_shop_name";
+    private static final String SP_PENDING_NAME_AT = "pending_shop_name_at";
+    private String pendingShopName = "";
+    private long pendingShopNameAt = 0L;
+
+    private void rememberPendingShopName(String name) {
+        if (name == null || name.isEmpty()) return;
+        pendingShopName = name;
+        pendingShopNameAt = System.currentTimeMillis();
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .putString(SP_PENDING_NAME, name).putLong(SP_PENDING_NAME_AT, pendingShopNameAt).commit();
+        } catch (Throwable ignored) {
+        }
+        log("暂存店名 " + name);
+    }
+
+    private String freshPendingShopName() {
+        long now = System.currentTimeMillis();
+        try {
+            SharedPreferences sp = getSharedPreferences("xizhang_access", Context.MODE_PRIVATE);
+            String n = sp.getString(SP_PENDING_NAME, "");
+            long at = sp.getLong(SP_PENDING_NAME_AT, 0L);
+            if (!n.isEmpty() && now - at <= PENDING_SHOP_TTL_MS) {
+                pendingShopName = n;
+                pendingShopNameAt = at;
+                return n;
+            }
+        } catch (Throwable ignored) {
+        }
+        pendingShopName = "";
+        return "";
+    }
+
+    private void clearPendingShopName() {
+        pendingShopName = "";
+        pendingShopNameAt = 0L;
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .remove(SP_PENDING_NAME).remove(SP_PENDING_NAME_AT).commit();
         } catch (Throwable ignored) {
         }
     }
@@ -588,6 +637,11 @@ public class LedgerAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /** 商家 App（淘宝闪购/高德）：自己也会报「下单成功」带商户/分类的账单。 */
+    private static boolean isMerchantAppPkg(String pkg) {
+        return isShopPackage(pkg) || AMAP_PKG.equals(pkg);
+    }
+
     private static boolean isShopPackage(String pkg) {
         if (pkg == null) return false;
         for (String p : SHOP_OCR_PKGS) {
@@ -773,6 +827,11 @@ public class LedgerAccessibilityService extends AccessibilityService {
             boolean income = false;
             boolean ok;
             boolean shopPkg = isShopPackage(pkg);
+            // 店名（「阿花煎饺店 闪购专送」）只在订单详情/通知页出现：看到就记下，下单成功时随 ctx 传走
+            if (shopPkg) {
+                String shopName = PaymentScreenParser.extractShopName(norm);
+                if (shopName != null) rememberPendingShopName(shopName);
+            }
             if (shopPkg) ok = PaymentScreenParser.isOrderPlacedSuccessPage(norm);
             else if (AMAP_PKG.equals(pkg)) ok = PaymentScreenParser.isAlipaySuccess(norm);
             else {
@@ -810,12 +869,17 @@ public class LedgerAccessibilityService extends AccessibilityService {
                     shopCtx = pendingShopText == null ? "" : pendingShopText;
                     clearPendingShopAmount();
                 }
+                String nm = freshPendingShopName();
+                if (!nm.isEmpty()) {
+                    shopCtx = shopCtx.isEmpty() ? nm : shopCtx + "\n" + nm;
+                    clearPendingShopName();
+                }
             }
             log("OCR " + cls + " 耗时=" + cost + " len=" + text.length() + " 成功=" + ok
                     + (income ? " 进账" : "") + (cashier ? " 收银台" : "") + (payPage ? " 支付页" : "")
                     + " 金额=" + amount + " 头[" + cut(norm, 60) + "]");
             if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg) || payPage) {
-                log("OCRTEXT " + pkg + " " + cut(norm, 300));
+                log("OCRTEXT " + pkg + " " + cut(norm, 800));
             }
             if (!ok || amount == null) {
                 if (norm.contains("指纹") || norm.contains("验证")) {
@@ -859,13 +923,17 @@ public class LedgerAccessibilityService extends AccessibilityService {
      * 淘宝闪购 order page right after (OCR). The same amount within 20s is one purchase.
      */
     private void firePayload(String pkg, String amount, String text, String source, long now, String ctx) {
+        // 支付 App（微信/支付宝）先报「微信付款/支付宝付款」，商家 App（淘宝闪购/高德）随后报
+        // 同额的「下单成功」：后者带商户/分类，要放行让网页端把前一条升级合并，不能当重复丢掉。
+        boolean merchantAfterPay = isMerchantAppPkg(pkg) && !isMerchantAppPkg(lastAnyPkg);
         if (amount != null && amount.equals(lastAnyAmount)
-                && now - lastAnyFireAt < CROSS_APP_DEDUPE_MS) {
+                && now - lastAnyFireAt < CROSS_APP_DEDUPE_MS && !merchantAfterPay) {
             log("去重 跳过 " + pkg + " " + amount + "（" + ((now - lastAnyFireAt) / 1000) + "s 前已记）");
             return;
         }
         lastAnyAmount = amount == null ? "" : amount;
         lastAnyFireAt = now;
+        lastAnyPkg = pkg == null ? "" : pkg;
         try {
             JSONObject payload = new JSONObject();
             payload.put("pkg", pkg);

@@ -353,15 +353,45 @@ public final class PaymentScreenParser {
      */
     public static boolean isPayCashierPage(String raw, String cls) {
         String lc = cls == null ? "" : cls.toLowerCase(Locale.US);
+        String s = stripPromo(compact(raw));
+        // 2026-12-22 淘宝闪购 + 支付宝：付完款后弹出的「支付成功 / 订单详情」页（android.app.Dialog /
+        // 订单通知 FrameLayout）也带「付款方式」「使用密码」之类的字，旧逻辑把它当收银台，
+        // 把实测的 36.36 读成 306.36 后又覆盖了收银台暂存的金额 → 记成 306.36。
+        // 已成功/订单详情/订单通知页一律不是收银台。
+        if (s.contains("支付成功") || s.contains("付款成功") || s.contains("支付完成")
+                || s.contains("付款完成") || s.contains("下单成功") || s.contains("订单已提交")
+                || s.contains("订单提交成功") || s.contains("商家已接单") || s.contains("订单详情")
+                || s.contains("查看订单") || s.contains("订单通知") || s.contains("备餐中")
+                || s.contains("待收货") || s.contains("去评价") || s.contains("已支付") || s.contains("已付款")) {
+            return false;
+        }
         if (lc.contains("mspcontainer") || lc.contains("alipay") || lc.contains("wechat")
                 || lc.contains("tencent.mm") || lc.contains("cashier") || lc.contains("wxpay")
                 || lc.contains("fingerprint")) {
             return true;
         }
-        String s = compact(raw);
         return s.contains("使用密码") || s.contains("立即支付") || s.contains("确认付款")
                 || s.contains("确认支付") || s.contains("付款方式") || s.contains("请输入支付密码")
                 || s.contains("请验证指纹") || s.contains("正在校验指纹");
+    }
+
+    /**
+     * 外卖/闪购页面上的店名：「阿花煎饺店 闪购专送」「XX 闪购专送」等。
+     * 2026-12-22 淘宝闪购：收银台和「下单成功」页都不带店名，只有付完款弹出的订单详情 /
+     * 订单通知里有「阿花煎饺店 闪购专送」——OCR 时顺手记下来，随 payload.ctx 带给网页端当商户。
+     */
+    private static final Pattern SHOP_NAME = Pattern.compile(
+        "([\\u4e00-\\u9fa5A-Za-z0-9·&（）()]{2,12}(?:店|铺|馆|坊|轩|居|堂|记|屋|家))\\s*(?:闪购专送|专送|闪购)");
+
+    public static String extractShopName(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String s = raw.replaceAll("[\\s\\u00a0]+", " ");
+        Matcher m = SHOP_NAME.matcher(s);
+        while (m.find()) {
+            String n = m.group(1) == null ? "" : m.group(1).trim();
+            if (n.length() >= 2) return n;
+        }
+        return null;
     }
 
     /**
