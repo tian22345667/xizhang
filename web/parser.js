@@ -181,6 +181,21 @@
           add(parseNumber(lm[3]), score, lm[2], 'label');
         }
       }
+      // 1b) 「合计 / 总计 / 应付」行：金额可能和「已优惠」写在同一行（「合计 已优惠 ¥2.90 ¥33.36」），
+      //     取最后一个非折扣金额；否则「使用密码 ¥30.26」或促销数字会抢走（2026-12-22 淘宝闪购+微信支付）
+      if (!isIdLine && /合计|总计|应付/.test(lineNoSpaces)
+          && !/(优惠|折扣|立减|减免|满减|红包|券|抵扣|节省|共省|已省)\s*(合计|总额|金额|总计)/.test(lineNoSpaces)) {
+        const nums = [];
+        let tm;
+        const totRe = /[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元|([0-9][0-9,]*\.[0-9]{1,2})/g;
+        while ((tm = totRe.exec(rawLine))) {
+          const val = parseNumber(tm[1] || tm[2] || tm[3]);
+          const before = rawLine.slice(Math.max(0, tm.index - 8), tm.index).replace(/[¥￥*\s,，]/g, '');
+          if (/(优惠|立减|满减|抵扣|红包|折扣|减免|节省|共省|已省|券|减)$/.test(before)) continue;
+          nums.push(val);
+        }
+        if (nums.length) add(nums[nums.length - 1], 140, '', 'total');
+      }
       if (!isIdLine) {
         // 2) 带 ¥ 的金额（OCR 常把 ¥ 认成 # 或 Y）
         const curRe = /([-+]?)\s*[¥￥#Y]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/g;
@@ -264,7 +279,7 @@
 
   // 淘宝闪购「下单成功」页/促销活动里的营销、订单、推荐文案不是商户名
   // （2026-12-21：15:54 的「3元3件 下单成功 送你1元购机会 领取使用」把「送你1元购机会」当成了商户）
-  const JUNK_TEXT_RE = /淘金币|可抵扣|可抵|下单领福利|领福利|确认收货|再来一单|逛逛好物|急送|保障中|商家已接单|骑手|下单成功|查看订单|积分|抵扣|送你|购机会|领取使用|元购|元\d+件|换一换|再下[\d.]+元|可抽奖|抽奖|天天红包|猜你喜欢|猜你想|为你推荐|包邮|已售|月销|好评|加入购物车|立即购买|去领取|满\d+减|券后|顺手买|餐具/;
+  const JUNK_TEXT_RE = /淘金币|可抵扣|可抵|下单领福利|领福利|确认收货|再来一单|逛逛好物|急送|保障中|商家已接单|骑手|下单成功|查看订单|积分|抵扣|送你|购机会|领取使用|元购|元\d+件|换一换|再下[\d.]+元|可抽奖|抽奖|天天红包|猜你喜欢|猜你想|为你推荐|包邮|已售|月销|好评|加入购物车|立即购买|去领取|满\d+减|券后|顺手买|餐具|官方立减|立减|优惠价|百亿补贴|假一赔十|破损包退|淘工厂|回来自|去购买|店铺推荐|加入购物车|购物车/;
 
   function isNoiseMerchantValue(s) {
     if (!s) return true;
@@ -342,7 +357,11 @@
     for (const raw of lines) {
       const s = toHalf(raw).trim();
       if (!s || s.length < 2 || s.length > 30) continue;
+      // 「猜你喜欢 / 为你推荐」之后的都是推荐商品，不是商户（2026-12-22：推荐商品名被当成了商户）
+      if (/猜你喜欢|猜你想|为你推荐|相关推荐|看了又看|店铺推荐|大家都在买/.test(s)) break;
       if (noiseRe.test(s) || amountRe.test(s) || amountLineRe.test(s) || dateRe.test(s)) continue;
+      // 带价格的行是商品/促销（「超级旋货大 ¥65 | 95元超级吃货」），不是商户
+      if (/[¥￥]\s*[0-9]/.test(s)) continue;
       if (isCardOrAccountLine(s)) continue;
       // OCR 状态栏残片（「15:10 @ … 5 会 3 .国」）/ 以标点开头的残片（「，可至」）不是商户
       if (/^\d{1,2}:\d{2}/.test(s)) continue;
@@ -368,7 +387,7 @@
   function inferCategory(type, merchant, text) {
     // 促销/活动文案里的「天天红包」「淘金币」等不算分类依据（否则下单成功页会被判成「人情」）
     const hay = ((merchant || '') + ' ' + (text || '')).toLowerCase()
-      .replace(/天天红包|红包雨|淘金币|下单领福利|去领取|可抽奖|可抵扣/g, ' ');
+      .replace(/天天红包|红包雨|爆红包|红包再?减|超级红包|可爆涨|爆涨|淘金币|下单领福利|去领取|可抽奖|可抵扣/g, ' ');
     const rules = type === 'income' ? INCOME_RULES : EXPENSE_RULES;
     for (const r of rules) {
       if (r[1].test(hay)) return r[0];

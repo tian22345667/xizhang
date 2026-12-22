@@ -158,6 +158,8 @@
     if (!list.length) return '';
     const byType = (type) => list.find((a) => a.type === type);
     const byName = (re) => list.find((a) => re.test(a.name));
+    // 微信支付页的「支付方式 零钱」优先于页面上列的银行卡选项（零钱支付最显眼，卡列表常是「更多方式」）
+    if (/微信/.test(String(appName || '')) && /零钱|零钱通/.test(text)) { const a = byType('微信') || byName(/零钱|微信/); if (a) return a.id; }
     for (const a of list) {
       if (a.name && a.name.length >= 2 && text.indexOf(a.name) >= 0) return a.id;
     }
@@ -1027,7 +1029,7 @@
     const time = parsedRaw.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
     let merchant = String(parsedRaw.merchant || '').trim();
     if (!merchant || /^未命名/.test(merchant)
-        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$|淘金币|可抵|下单领福利|领福利|确认收货|逛逛好物|保障中|送你|购机会|领取使用|元购|元\d+件|换一换|再下|抽奖|天天红包|猜你喜欢|包邮|已售|月销|好评|加入购物车|立即购买|去领取|顺手买/.test(merchant)) {
+        || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$|淘金币|可抵|下单领福利|领福利|确认收货|逛逛好物|保障中|送你|购机会|领取使用|元购|元\d+件|换一换|再下|抽奖|天天红包|猜你喜欢|包邮|已售|月销|好评|加入购物车|立即购买|去领取|顺手买|官方立减|优惠价|百亿补贴|假一赔十|破损包退|淘工厂|回来自|去购买|店铺推荐/.test(merchant)) {
       // 订单通知/收银台里的「你的【店名】订单…」优先；否则按 App 兜底
       const shopM = fullText.match(/你的【([^】]{2,24})】/);
       const shop = shopM ? String(shopM[1]).replace(/\s+/g, '').trim() : '';
@@ -1044,9 +1046,22 @@
     const h = hashStr('access|' + String(payload.pkg || '') + '|' + rounded + '|' + rawText.replace(/\s+/g, '') + '|' + date + '|' + time);
     if (seen.indexOf(h) >= 0) return null;
     // 同一笔支付被服务重复上报时，避免在很短时间内重复入账；两笔真实同价消费间隔通常更长
-    const dup = txns.some((t) => t.source === 'access' && t.type === type
+    // 但「支付 App 先报（微信付款/支付宝付款/云闪付付款…）→ 商家 App 后报（淘宝闪购/高德打车/店名）」
+    // 时，后一条的商户/分类更具体：把已有那笔升级成新的商户/分类/备注，不新增第二笔，也不动账户（保留支付 App 猜到的那个，如微信零钱）
+    const dupT = txns.find((t) => t.source === 'access' && t.type === type
       && Math.abs(t.amount - rounded) < 0.005 && Math.abs((Number(t.createdAt) || 0) - Date.now()) < 90000);
-    if (dup) return null;
+    if (dupT) {
+      const genericMerchant = /^(?:微信|支付宝|云闪付|淘宝|拼多多|京东|高德|银行|支付|短信)付款$/;
+      if (genericMerchant.test(String(dupT.merchant || '')) && !genericMerchant.test(merchant)) {
+        dupT.merchant = merchant;
+        dupT.category = category;
+        dupT.note = (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName;
+        dupT.rawText = rawText.slice(0, 600);
+        try { saveTxns(); } catch (e) {}
+        return dupT;
+      }
+      return null;
+    }
     const tx = {
       id: uid(), type, amount: rounded, category, merchant, date, time,
       note: (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName,
@@ -1131,7 +1146,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.4.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.4.1', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';

@@ -183,6 +183,54 @@ public class LedgerAccessibilityService extends AccessibilityService {
         } catch (Throwable ignored) {
         }
     }
+
+    /**
+     * 支付 App（微信/支付宝/云闪付/银行）自己收银台上的「实付金额」：淘宝闪购里选微信支付时，
+     * 淘宝收银台写的是优惠后的合计，而微信支付页显示真正要付的钱（2026-12-22：淘宝合计 ¥33.36，
+     * 微信支付页 ¥36.26 = 合计 + 2.90 买的红包）。在支付 App 的收银台页 OCR 时先记下来，
+     * 回到购物 App「下单成功」时优先用它入账；没抓到就用购物 App 收银台的合计兜底。
+     */
+    private static final String SP_PENDING_PAY = "pending_pay_amount";
+    private static final String SP_PENDING_PAY_AT = "pending_pay_at";
+    private String pendingPayAmount = "";
+    private long pendingPayAt = 0L;
+
+    private void rememberPendingPayAmount(String amount) {
+        pendingPayAmount = amount;
+        pendingPayAt = System.currentTimeMillis();
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .putString(SP_PENDING_PAY, amount).putLong(SP_PENDING_PAY_AT, pendingPayAt).commit();
+        } catch (Throwable ignored) {
+        }
+        log("支付页暂存实付 " + amount);
+    }
+
+    private String freshPendingPayAmount() {
+        long now = System.currentTimeMillis();
+        try {
+            SharedPreferences sp = getSharedPreferences("xizhang_access", Context.MODE_PRIVATE);
+            String a = sp.getString(SP_PENDING_PAY, "");
+            long at = sp.getLong(SP_PENDING_PAY_AT, 0L);
+            if (!a.isEmpty() && now - at <= PENDING_SHOP_TTL_MS) {
+                pendingPayAmount = a;
+                pendingPayAt = at;
+                return a;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private void clearPendingPayAmount() {
+        pendingPayAmount = "";
+        pendingPayAt = 0L;
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .remove(SP_PENDING_PAY).remove(SP_PENDING_PAY_AT).commit();
+        } catch (Throwable ignored) {
+        }
+    }
     private final ExecutorService ocrExec = Executors.newSingleThreadExecutor();
     private boolean ocrBusy = false;
     private long ocrLastStartAt = 0L;
@@ -407,6 +455,12 @@ public class LedgerAccessibilityService extends AccessibilityService {
             } else if (cls.contains("LauncherUI") || cls.contains(".ui.chatting.")) {
                 // Left the payment page: cancel pending OCR retries so a chat page is never OCR'd.
                 ocrGen++;
+            } else if ("com.tencent.mm".equals(pkg) && !isActivityClass(cls)) {
+                // 2026-12-22 20:13：微信把支付页的 Activity 类名藏成 android.widget.FrameLayout 这类
+                // 视图类（win=21193 支付页=false），按类名认不出来 → 隐藏窗直接截屏 OCR，靠页面
+                // 文字里的「立即支付 / 确认支付 / ¥金额」认收银台并暂存实付。
+                lastPayAppAt = wNow;
+                scheduleOcr(pkg, cls);
             }
             return;
         }
@@ -734,21 +788,33 @@ public class LedgerAccessibilityService extends AccessibilityService {
             boolean cashier = shopPkg && !ok && amount != null
                     && PaymentScreenParser.isPayCashierPage(norm, cls);
             if (cashier) rememberPendingShopAmount(amount, norm);
+            // 支付 App（微信/支付宝/云闪付/银行）自己的收银台页：记下真正要付的实付金额，
+            // 回到购物 App「下单成功」时优先用它入账（2026-12-22：淘宝合计 ¥33.36，微信支付页 ¥36.26）
+            boolean payPage = !shopPkg && !AMAP_PKG.equals(pkg) && !ok && amount != null
+                    && PaymentScreenParser.isPayCashierPage(norm, cls);
+            if (payPage) rememberPendingPayAmount(amount);
             // 淘宝闪购「下单成功」页没有实付金额（只有淘金币「可抵 0.5 元」），用收银台金额入账；
             // 同时带上收银台页文字，让 web 侧从「汤包/骑手/闪购」等补出分类（商户来源不再取促销语）
             String shopCtx = "";
             if (ok && shopPkg) {
+                String pay = freshPendingPayAmount();
+                boolean usedPay = false;
+                if (!pay.isEmpty()) {
+                    amount = pay;
+                    usedPay = true;
+                    clearPendingPayAmount();
+                }
                 String pending = freshPendingShopAmount();
                 if (!pending.isEmpty()) {
-                    amount = pending;
+                    if (!usedPay) amount = pending;
                     shopCtx = pendingShopText == null ? "" : pendingShopText;
                     clearPendingShopAmount();
                 }
             }
             log("OCR " + cls + " 耗时=" + cost + " len=" + text.length() + " 成功=" + ok
-                    + (income ? " 进账" : "") + (cashier ? " 收银台" : "")
+                    + (income ? " 进账" : "") + (cashier ? " 收银台" : "") + (payPage ? " 支付页" : "")
                     + " 金额=" + amount + " 头[" + cut(norm, 60) + "]");
-            if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg)) {
+            if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg) || payPage) {
                 log("OCRTEXT " + pkg + " " + cut(norm, 300));
             }
             if (!ok || amount == null) {

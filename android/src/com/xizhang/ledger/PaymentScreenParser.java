@@ -66,7 +66,7 @@ public final class PaymentScreenParser {
     };
     private static final String[] FAIL_WORDS = {
         "支付失败", "付款失败", "交易失败", "交易关闭", "支付取消", "取消支付",
-        "确认付款", "立即支付", "请输入支付密码", "请输入密码", "待支付", "等待付款", "未支付", "订单已关闭"
+        "确认付款", "确认支付", "立即支付", "请输入支付密码", "请输入密码", "待支付", "等待付款", "未支付", "订单已关闭"
     };
     /**
      * 购物 App（淘宝闪购/淘宝/拼多多/京东）付完款后的页面可能写「下单成功 / 订单提交成功」
@@ -149,6 +149,58 @@ public final class PaymentScreenParser {
         return v;
     }
 
+    /** 「优惠合计 / 折扣总额 / 满减合计」这类折扣汇总行不是应付合计。 */
+    private static final Pattern DISCOUNT_TOTAL = Pattern.compile(
+        "(?:优惠|折扣|立减|减免|满减|红包|券|抵扣|节省|共省|已省)\\s*(?:合计|总额|金额|总计)");
+    private static final Pattern NUM_DEC = Pattern.compile("[0-9][0-9,]*\\.[0-9]{1,2}");
+    private static final String[] DISCOUNT_PREFIX_ENDINGS = {
+        "优惠", "立减", "满减", "抵扣", "红包", "折扣", "减免", "节省", "共省", "已省", "券", "减"
+    };
+
+    private static boolean isDiscountTotalLine(String compacted) {
+        return DISCOUNT_TOTAL.matcher(compacted).find();
+    }
+
+    /** 这个数字前面是不是「优惠/立减/红包…」（是的话它是折扣额，不是合计）。 */
+    private static boolean isDiscountPrefixed(String line, int start) {
+        int from = Math.max(0, start - 10);
+        String p = line.substring(from, start).replaceAll("[¥￥*\\s,，]", "");
+        if (p.isEmpty()) return false;
+        for (String e : DISCOUNT_PREFIX_ENDINGS) {
+            if (p.endsWith(e)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 「合计 / 总计 / 应付」行里的最后一个非折扣金额。金额可能和「已优惠」写在同一行
+     * （「合计 已优惠 ¥2.90 ¥33.36」），也可能被 OCR 拆到下一行（「合计 已优惠 *29.8」/「¥33.36」）。
+     */
+    private static String lastTotalAmount(String rawLine) {
+        if (rawLine == null) return null;
+        String line = rawLine.trim();
+        if (line.isEmpty()) return null;
+        java.util.List<int[]> spans = new java.util.ArrayList<int[]>();
+        java.util.List<String> vals = new java.util.ArrayList<String>();
+        Matcher m = CURRENCY_AMOUNT.matcher(line);
+        while (m.find()) { spans.add(new int[]{m.start(1), m.end(1)}); vals.add(m.group(1)); }
+        if (vals.isEmpty()) {
+            m = YUAN_AMOUNT.matcher(line);
+            while (m.find()) { spans.add(new int[]{m.start(1), m.end(1)}); vals.add(m.group(1)); }
+        }
+        if (vals.isEmpty()) {
+            m = NUM_DEC.matcher(line);
+            while (m.find()) { spans.add(new int[]{m.start(), m.end()}); vals.add(m.group()); }
+        }
+        for (int i = vals.size() - 1; i >= 0; i--) {
+            int[] sp = spans.get(i);
+            if (isDiscountPrefixed(line, sp[0])) continue;
+            String v = cleanNumber(vals.get(i));
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     /** Extract the paid amount from a page's text; null when no reliable amount is present. */
     public static String extractAmount(String raw) {
         if (raw == null || raw.trim().isEmpty()) return null;
@@ -165,6 +217,28 @@ public final class PaymentScreenParser {
                 String v = cleanNumber(m.group(1));
                 if (v != null) return v;
             }
+        }
+        // 1a) 「合计 / 总计 / 应付」行：金额常和「已优惠」写在同一行
+        //     （2026-12-22 淘宝闪购：「合计 已优惠 ¥2.90 ¥33.36」——旧逻辑把这一行当优惠行跳过，
+        //     结果取了下面的促销数字 30.26）。取该行最后一个金额；「优惠合计 ¥0.03」这类折扣
+        //     汇总行不算合计；金额被 OCR 拆到下一行时看下一行。
+        for (int li = 0; li < lines.length; li++) {
+            String s = compact(lines[li]);
+            if (s.isEmpty() || isDiscountTotalLine(s)) continue;
+            if (!(s.contains("合计") || s.contains("总计") || s.contains("应付"))) continue;
+            String v = lastTotalAmount(lines[li]);
+            if (v == null) {
+                for (int lj = li + 1; lj < lines.length && lj <= li + 2; lj++) {
+                    String ns = compact(lines[lj]);
+                    if (ns.isEmpty()) continue;
+                    // 下一行如果是「使用密码 ¥30.26」这类收银台应付，不当合计用
+                    if (ns.contains("使用密码") || ns.contains("立即支付") || ns.contains("确认付款")
+                            || ns.contains("确认支付")) continue;
+                    v = lastTotalAmount(lines[lj]);
+                    if (v != null) break;
+                }
+            }
+            if (v != null) return v;
         }
         // 1b) 收银台应付金额（「使用密码 ¥15.00」）：页面里常同时出现商品标价，先取收银台那笔
         for (String line : lines) {
@@ -286,8 +360,8 @@ public final class PaymentScreenParser {
         }
         String s = compact(raw);
         return s.contains("使用密码") || s.contains("立即支付") || s.contains("确认付款")
-                || s.contains("付款方式") || s.contains("请输入支付密码") || s.contains("请验证指纹")
-                || s.contains("正在校验指纹");
+                || s.contains("确认支付") || s.contains("付款方式") || s.contains("请输入支付密码")
+                || s.contains("请验证指纹") || s.contains("正在校验指纹");
     }
 
     /**
