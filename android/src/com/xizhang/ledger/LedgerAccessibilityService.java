@@ -822,6 +822,11 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 return;
             }
             String norm = PaymentScreenParser.normalizeOcr(text);
+            // 截到的是汐账自己的界面（确认卡/账单页/设置页）→ 不能当成支付页再记一笔
+            if (PaymentScreenParser.isOwnAppText(norm)) {
+                log("OCR 跳过(自己界面) " + cut(norm, 60));
+                return;
+            }
             // Shop pages use the order-result words only (no bare 「交易成功」), so an old order
             // list that happens to be on screen inside the window cannot book a record.
             boolean income = false;

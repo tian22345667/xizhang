@@ -118,6 +118,18 @@ public final class PaymentScreenParser {
     }
 
     /**
+     * 汐账自己的界面文字（确认卡「已自动记账」、账单页、设置页「自动记账诊断」…）。
+     * OCR 在页面切换的瞬间可能截到自己的界面，不能把它当成支付页再记一笔：
+     * 2026-12-24 13:56 微信支付后确认卡被 OCR 到，把「商户 / 来源」「返回商家」记成了一笔 14 元。
+     */
+    public static boolean isOwnAppText(String s) {
+        if (s == null || s.isEmpty()) return false;
+        return s.contains("已自动记好一笔") || s.contains("已自动记账") || s.contains("已自动记帐")
+                || s.contains("从支付文本识别") || s.contains("删除这笔") || s.contains("自动记账诊断")
+                || s.contains("查看日志");
+    }
+
+    /**
      * 收银台的促销文案里带「支付成功」字样——2026-12-20 淘宝闪购：支付宝收银台写着「支付成功得绿色能量5g」，
      * 还没按密码就被当成支付成功 → 提前弹确认卡并把汐账切到前台，把付款页顶掉。匹配成功词前先删掉这类促销语。
      */
