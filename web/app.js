@@ -185,8 +185,8 @@
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       const o = raw ? JSON.parse(raw) : {};
-      return { autoNotify: o.autoNotify !== false, autoAccess: o.autoAccess !== false, monthlyBudget: Number(o.monthlyBudget) > 0 ? round2(o.monthlyBudget) : 0 };
-    } catch (e) { return { autoNotify: true, autoAccess: true, monthlyBudget: 0 }; }
+      return { autoNotify: o.autoNotify !== false, autoAccess: o.autoAccess !== false, monthlyBudget: Number(o.monthlyBudget) > 0 ? round2(o.monthlyBudget) : 0, cardStyle: o.cardStyle === 'text' ? 'text' : 'whale' };
+    } catch (e) { return { autoNotify: true, autoAccess: true, monthlyBudget: 0, cardStyle: 'whale' }; }
   }
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
   function loadSeen() { try { const a = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); return Array.isArray(a) ? a.slice(-300) : []; } catch (e) { return []; } }
@@ -397,6 +397,20 @@
     if (a.type === '银行卡' || a.type === '负债') return GENERIC_BANK;
     return GENERIC_OTHER;
   }
+  /* 鲸鱼娘 AI 卡面插画（web/cards/*.jpg）——每个品牌对应的卡面图；招行再按卡种分信用卡 / 一卡通 */
+  const CARD_ART = {
+    icbc: 'cards/icbc.jpg',
+    'cmb-credit': 'cards/cmb-credit.jpg',
+    'cmb-debit': 'cards/cmb-debit.jpg',
+    alipay: 'cards/alipay.jpg',
+    wechat: 'cards/wechat.jpg'
+  };
+  function cardArtOf(a) {
+    const b = brandOfAccount(a);
+    if (b.key === 'cmb') return cardKind(a) === '信用卡' ? CARD_ART['cmb-credit'] : CARD_ART['cmb-debit'];
+    return CARD_ART[b.key] || '';
+  }
+  function cardStyleMode() { return settings.cardStyle === 'text' ? 'text' : 'whale'; }
   function brandEmblem(b) {
     if (CARD_EMBLEM[b.key]) return CARD_EMBLEM[b.key];
     if (b.key === 'other') return '<img src="icon.png" alt="">';
@@ -427,8 +441,13 @@
     const title = (b.key === 'generic' || b.key === 'other') ? (a.name || b.name) : b.name;
     const bal = Number(a.balance) || 0;
     const exp = acctMonthExpense(a.id);
-    return '<div class="acct-row bankcard' + (bal < 0 ? ' is-debt' : '') + '" data-id="' + escapeHtml(a.id) + '" style="--c1:' + b.c[0] + ';--c2:' + b.c[1] + ';--c3:' + b.c[2] + '">' +
-      '<span class="bc-water"></span><span class="bc-sheen"></span>' +
+    const mode = cardStyleMode();
+    const art = mode === 'whale' ? cardArtOf(a) : '';
+    const cls = 'acct-row bankcard' + (bal < 0 ? ' is-debt' : '') + (mode === 'text' ? ' is-text' : (art ? ' is-whale' : ''));
+    const style = '--c1:' + b.c[0] + ';--c2:' + b.c[1] + ';--c3:' + b.c[2] + (art ? ';--card-art:url(\'' + art + '\')' : '');
+    const mark = mode === 'text' ? '<span class="bc-mark" aria-hidden="true">' + escapeHtml(String(title).charAt(0)) + '</span>' : '';
+    return '<div class="' + cls + '" data-id="' + escapeHtml(a.id) + '" style="' + style + '">' +
+      '<span class="bc-water"></span><span class="bc-sheen"></span>' + mark +
       '<div class="bc-top"><div class="bc-brand"><span class="bc-logo">' + brandEmblem(b) + '</span><span class="bc-bank">' + escapeHtml(title) + '</span></div>' +
       '<span class="bc-kind">' + escapeHtml(cardKind(a)) + '</span></div>' +
       '<div class="bc-mid"><span class="bc-chip"></span>' + (cardTail(a) ? '<span class="bc-tail">尾号 ' + escapeHtml(cardTail(a)) + '</span>' : '') + '</div>' +
@@ -1186,8 +1205,15 @@
   function openSettings() {
     const inp = $('#budgetInput');
     if (inp) inp.value = settings.monthlyBudget ? String(settings.monthlyBudget) : '';
+    syncCardStyleSeg();
     updateAutoStatus();
     openSheet('settings');
+  }
+  function syncCardStyleSeg() {
+    const seg = $('#cardStyleSeg');
+    if (!seg) return;
+    const v = cardStyleMode();
+    seg.querySelectorAll('[data-card-style]').forEach((b) => b.classList.toggle('on', b.getAttribute('data-card-style') === v));
   }
   function grantNotify() {
     if (!hasBridge()) { toast('请把 App 装到手机上再开启'); return; }
@@ -1203,7 +1229,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.6.1', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.7.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1390,6 +1416,18 @@
       if (settings.autoAccess && hasAccessBridge() && !accessGranted()) grantAccess();
     });
     $('#btnExport').addEventListener('click', exportBackup);
+    const cardStyleSeg = $('#cardStyleSeg');
+    if (cardStyleSeg) cardStyleSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-card-style]');
+      if (!btn) return;
+      const v = btn.getAttribute('data-card-style');
+      if (settings.cardStyle === v) return;
+      settings.cardStyle = v;
+      saveSettings();
+      syncCardStyleSeg();
+      renderAssets();
+      toast(v === 'text' ? '卡面已换成纯文字版' : '卡面已换成鲸鱼娘版');
+    });
     const btnAppInfo = $('#btnAppInfo');
     if (btnAppInfo) btnAppInfo.addEventListener('click', () => {
       try { if (window.XiZhang && window.XiZhang.openAppDetails) window.XiZhang.openAppDetails(); } catch (e) {}

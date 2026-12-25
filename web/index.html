@@ -222,7 +222,7 @@
         <div class="empty-title">还没添加资金账户</div>
         <div class="empty-sub">把银行卡、支付宝、微信、证券账户里的钱填进来，<br>这里就能看到你的净资产。</div>
       </div>
-      <div class="asset-tip">余额填负数表示欠款（比如信用卡）。数据只存在这台手机里。</div>
+      <div class="asset-tip">余额填负数表示欠款（比如信用卡）。卡面风格可在「设置 → 卡面风格」里换（鲸鱼娘 / 纯文字）。数据只存在这台手机里。</div>
     </section>
   </div>
 
@@ -373,6 +373,19 @@
     </div>
     <div class="sheet-body">
       <div class="setting-card">
+        <div class="setting-row stack">
+          <div>
+            <div class="setting-title">卡面风格</div>
+            <div class="setting-sub">资产页里每张卡的样式，随时可换</div>
+          </div>
+          <div class="seg-type seg-cards" id="cardStyleSeg" role="tablist" aria-label="卡面风格">
+            <button type="button" data-card-style="whale" class="on" role="tab">🐳 鲸鱼娘卡面</button>
+            <button type="button" data-card-style="text" role="tab">纯文字 · 无官方标识</button>
+          </div>
+          <div class="setting-sub" id="cardStyleTip">鲸鱼娘卡面：AI 画的鲸鱼娘举着对应的银行卡（含品牌图形）；纯文字：只有银行名、余额这些字，不带任何官方标志或图案。</div>
+        </div>
+      </div>
+      <div class="setting-card">
         <div class="setting-row">
           <div>
             <div class="setting-title">支付 / 收款自动记账</div>
@@ -441,7 +454,7 @@
           <button class="ghost-btn small" id="btnExport" type="button">导出备份</button>
         </div>
       </div>
-      <p class="sheet-hint center">汐账 2.6.1 · 无障碍自动记账 · 离线运行 · 不注册不登录 · 数据只留在这台手机里</p>
+      <p class="sheet-hint center">汐账 2.7.0 · 无障碍自动记账 · 离线运行 · 不注册不登录 · 数据只留在这台手机里</p>
     </div>
   </section>
 

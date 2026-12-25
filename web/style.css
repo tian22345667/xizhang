@@ -246,6 +246,32 @@ input, textarea { outline: none; }
 .bc-side { text-align: right; padding-bottom: 1px; min-width: 0; }
 .bc-mexp { font-size: 10px; color: var(--card-ink); opacity: 0.74; white-space: nowrap; }
 .bc-edit { margin-top: 4px; font-size: 11px; font-weight: 650; color: var(--card-ink); opacity: 0.92; }
+/* 卡面风格（v2.7.0）：鲸鱼娘 AI 插画卡面 / 纯文字无官方标识 */
+.bankcard.is-whale {
+  display: flex; flex-direction: column; justify-content: flex-start;
+  aspect-ratio: 233 / 100; min-height: 148px;
+  background:
+    linear-gradient(90deg, rgba(6, 10, 20, 0.68) 0%, rgba(6, 10, 20, 0.44) 28%, rgba(6, 10, 20, 0.08) 48%, rgba(6, 10, 20, 0) 64%),
+    linear-gradient(0deg, rgba(6, 10, 20, 0.62) 0%, rgba(6, 10, 20, 0.30) 20%, rgba(6, 10, 20, 0) 46%),
+    var(--card-art) center / cover no-repeat;
+  text-shadow: 0 1px 10px rgba(4, 8, 18, 0.55);
+}
+.bankcard.is-whale::before, .bankcard.is-whale::after { display: none; }
+.bankcard.is-whale .bc-water, .bankcard.is-whale .bc-sheen { display: none; }
+.bankcard.is-whale .bc-logo { display: none; }
+.bankcard.is-whale .bc-chip { display: none; }
+.bankcard.is-whale .bc-kind { background: rgba(0, 0, 0, 0.32); }
+.bankcard.is-whale .bc-edit { text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9), 0 0 14px rgba(0, 0, 0, 0.55); }
+.bankcard.is-whale .bc-mexp { text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9), 0 0 14px rgba(0, 0, 0, 0.55); opacity: 0.9; }
+.bankcard.is-whale .bc-mid { margin-top: 8px; }
+.bankcard.is-whale .bc-bottom { margin-top: auto; }
+.bankcard.is-text .bc-logo, .bankcard.is-text .bc-chip { display: none; }
+.bankcard.is-text .bc-mid { margin-top: 10px; }
+.bankcard.is-text .bc-bank { font-size: 17px; letter-spacing: 1px; }
+.bankcard.is-text .bc-mark {
+  position: absolute; right: 4px; bottom: -30px; z-index: 0; pointer-events: none; user-select: none;
+  font-size: 108px; line-height: 1; font-weight: 800; letter-spacing: -4px; color: rgba(255, 255, 255, 0.13);
+}
 /* 账户弹层里的卡面预览 */
 .acct-preview { margin: 2px 0 4px; }
 .acct-preview:empty { display: none; }
@@ -336,6 +362,8 @@ input, textarea { outline: none; }
 .setting-card { background: #fff; border-radius: 16px; padding: 3px 14px; box-shadow: 0 4px 16px rgba(22, 61, 53, 0.05); margin-bottom: 12px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-bottom: 1px solid #f0f4f2; }
 .setting-row:last-child { border-bottom: 0; }
+.setting-row.stack { display: block; }
+.setting-row.stack .seg-cards { margin: 10px 0 8px; }
 .setting-title { font-size: 14px; font-weight: 650; }
 .setting-sub { margin-top: 3px; font-size: 11px; color: var(--ink-3); line-height: 1.45; }
 .primary-btn { background: var(--brand); color: #fff; font-weight: 650; border-radius: 10px; padding: 10px 14px; font-size: 13px; white-space: nowrap; }
