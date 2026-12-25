@@ -25,6 +25,48 @@
     { id: '其他收入', icon: '🐚' }
   ];
 
+  // 二级分类（子分类）：每个大类下给几个常用子类，记账弹层里点选或自己填
+  const EXPENSE_SUBCATS = {
+    '餐饮': ['外卖', '堂食', '早餐', '午餐', '晚餐', '夜宵', '咖啡奶茶', '零食水果'],
+    '交通': ['打车', '公交地铁', '火车', '加油', '停车', '共享单车'],
+    '购物': ['衣服', '数码', '美妆', '家居', '其他'],
+    '日用': ['纸品', '清洁', '厨具', '其他'],
+    '娱乐': ['游戏', '视频会员', '音乐', '电影', '其他'],
+    '医疗': ['买药', '挂号', '体检', '其他'],
+    '住房': ['房租', '水电燃气', '物业', '其他'],
+    '通讯': ['话费', '流量', '宽带', '其他'],
+    '学习': ['课程', '书籍', '其他'],
+    'AI订阅': ['DeepSeek', 'ChatGPT', 'Claude', 'Gemini', 'Kimi', '通义', '豆包', '其他'],
+    '人情': ['红包', '礼物', '请客', '其他'],
+    '其他': []
+  };
+  const INCOME_SUBCATS = {
+    '工资': ['工资', '补贴', '加班费'],
+    '奖金': ['奖金', '提成', '年终奖'],
+    '退款': ['退款', '退货款'],
+    '理财': ['利息', '基金', '股票', '分红'],
+    '红包': ['红包', '礼金'],
+    '其他收入': []
+  };
+  // 自动认子分类的规则：只认明确关键词，认不出就留空（让用户在弹层里点选/自己填），不瞎猜
+  const AI_SUB_RULES = [
+    ['DeepSeek', /deepseek|深度求索|深度搜索/i],
+    ['ChatGPT', /chatgpt|openai|gpt[\s-]?(?:plus|pro|4o?|5|会员|订阅|额度|充值|api)?/i],
+    ['Claude', /claude|anthropic/i],
+    ['Gemini', /gemini|google\s*ai|谷歌\s*ai/i],
+    ['Kimi', /kimi|moonshot/i],
+    ['通义', /通义|千问|qwen/i],
+    ['豆包', /豆包|doubao/i],
+    ['文心', /文心|ernie/i],
+    ['智谱', /智谱|glm/i],
+    ['讯飞星火', /讯飞|星火/i],
+    ['Copilot', /copilot/i],
+    ['Midjourney', /midjourney/i],
+    ['Cursor', /cursor/i],
+    ['Perplexity', /perplexity/i],
+    ['Sora', /sora/i]
+  ];
+
   const EXPENSE_RULES = [
     ['医疗', /医院|药房|药店|药品|挂号|诊所|体检|医保|口腔|牙科|门诊|住院|健康|体检/],
     ['住房', /房租|租金|水费|电费|燃气|物业|家具|宜家|装修|维修|保洁|搬家|供暖/],
@@ -397,6 +439,22 @@
     return type === 'income' ? '其他收入' : '其他';
   }
 
+  // 自动认二级分类：AI订阅按品牌认（DeepSeek/ChatGPT…）；餐饮按外卖/咖啡奶茶/早餐线索认；其余留空让用户选
+  function inferSubcat(type, category, merchant, text) {
+    const hay = ((merchant || '') + ' ' + (text || '')).toLowerCase();
+    if (category === 'AI订阅' || category === '其他') {
+      for (const r of AI_SUB_RULES) { if (r[1].test(hay)) return r[0]; }
+      if (category === 'AI订阅') return '';
+    }
+    if (category === '餐饮') {
+      if (/外卖|骑手|闪购|专送|急送|美团|饿了么|点餐|商家已接单|送达/.test(hay)) return '外卖';
+      if (/咖啡|奶茶|瑞幸|星巴克|喜茶|奈雪|蜜雪|茶百道|古茗|霸王茶姬|库迪|manner|coco|一点点/i.test(hay)) return '咖啡奶茶';
+      if (/早餐|早点|豆浆|油条|肠粉|煎饼|手抓饼|粥/.test(hay)) return '早餐';
+      return '';
+    }
+    return '';
+  }
+
   function extractNote(lines) {
     for (const raw of lines) {
       const s = toHalf(raw).trim();
@@ -507,10 +565,13 @@
   const api = {
     EXPENSE_CATS: EXPENSE_CATS,
     INCOME_CATS: INCOME_CATS,
+    EXPENSE_SUBCATS: EXPENSE_SUBCATS,
+    INCOME_SUBCATS: INCOME_SUBCATS,
     parsePayment: parsePayment,
     parseNotification: parseNotification,
     isPaymentNotification: isPaymentNotification,
     inferCategory: inferCategory,
+    inferSubcat: inferSubcat,
     toHalf: toHalf,
     extractDate: extractDate
   };

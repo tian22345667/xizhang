@@ -4,6 +4,8 @@
   const P = window.XiParser;
   const EXPENSE_CATS = P.EXPENSE_CATS;
   const INCOME_CATS = P.INCOME_CATS;
+  const EXPENSE_SUBCATS = P.EXPENSE_SUBCATS || {};
+  const INCOME_SUBCATS = P.INCOME_SUBCATS || {};
   const STORE_KEY = 'xizhang.transactions.v1';
   const ACCT_KEY = 'xizhang.accounts.v1';
   const SETTINGS_KEY = 'xizhang.settings.v1';
@@ -80,6 +82,7 @@
         type: t.type === 'income' ? 'income' : (t.type === 'transfer' ? 'transfer' : 'expense'),
         amount: round2(t.amount),
         category: validCat(t.type === 'income' ? 'income' : (t.type === 'transfer' ? 'transfer' : 'expense'), t.category),
+        subcat: String(t.subcat || '').slice(0, 24),
         merchant: String(t.merchant || ''),
         date: /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? t.date : todayStr(),
         time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : '',
@@ -210,6 +213,7 @@
   let pendingTitle = '记一笔';
   let txnType = 'expense';
   let txnCat = '餐饮';
+  let txnSubcat = '';
   let txnAccountId = '';
   let txnToId = '';
   let editingAcctId = null;
@@ -323,7 +327,9 @@
         const acctLabel = t.accountId ? accountName(t.accountId) : '';
         const sub = t.type === 'transfer'
           ? dateLabel + (t.time ? ' ' + t.time : '') + ' · 转账' + (t.note ? ' · ' + escapeHtml(t.note) : '')
-          : dateLabel + (t.time ? ' ' + t.time : '') + ' · ' + escapeHtml(t.category) + (acctLabel ? ' · ' + escapeHtml(acctLabel) : '');
+          : dateLabel + (t.time ? ' ' + t.time : '') + ' · ' + escapeHtml(t.category) +
+            (t.subcat ? ' · <span class="tx-subcat">' + escapeHtml(t.subcat) + '</span>' : '') +
+            (acctLabel ? ' · ' + escapeHtml(acctLabel) : '');
         const isAuto = t.source === 'auto' || t.source === 'notify' || String(t.source).indexOf('auto') === 0;
         const name = txnName(t);
         return '<div class="tx-row" data-id="' + escapeHtml(t.id) + '">' +
@@ -754,6 +760,18 @@
     $('#txnCats').innerHTML = list.map((c) => '<button type="button" class="chip' + (c.id === txnCat ? ' on' : '') + '" data-cat="' + escapeHtml(c.id) + '"><span class="chip-emoji">' + c.icon + '</span>' + escapeHtml(c.id) + '</button>').join('');
     $$('#txnTypeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.type === txnType));
   }
+  // 子分类：按当前大类给出推荐子类（可点选，也可在下面自己填）
+  function renderTxnSubcats() {
+    const field = $('#txnSubField'), box = $('#txnSubcats'), inp = $('#txnSubcat');
+    if (!field || !box) return;
+    if (txnType === 'transfer') { field.hidden = true; return; }
+    field.hidden = false;
+    const lists = txnType === 'income' ? INCOME_SUBCATS : EXPENSE_SUBCATS;
+    const list = lists[txnCat] || [];
+    box.innerHTML = list.map((s) => '<button type="button" class="chip chip-sub' + (s === txnSubcat ? ' on' : '') + '" data-subcat="' + escapeHtml(s) + '">' + escapeHtml(s) + '</button>').join('');
+    box.hidden = !list.length;
+    if (inp && document.activeElement !== inp) inp.value = txnSubcat || '';
+  }
   function renderTxnAccounts() {
     const el = $('#txnAccounts');
     if (!el) return;
@@ -802,6 +820,7 @@
     const data = txn || prefill || {};
     txnType = data.type === 'income' ? 'income' : (data.type === 'transfer' ? 'transfer' : 'expense');
     txnCat = txnType === 'transfer' ? '转账' : validCat(txnType, data.category || (txnType === 'income' ? '其他收入' : '餐饮'));
+    txnSubcat = txnType === 'transfer' ? '' : String(data.subcat || '').slice(0, 24);
     // 编辑已有账目沿用它的账户；自动识别/文本识别时先按内容猜一个；手动记一笔默认不关联。
     if (txn) txnAccountId = (data.accountId && accounts.some((a) => a.id === data.accountId)) ? data.accountId : '';
     else if (prefill) txnAccountId = guessAccountId('', (meta && meta.rawText) || '');
@@ -819,6 +838,7 @@
     $('#btnDeleteTxn').hidden = !txn;
     syncTxnTypeFields();
     renderTxnCats();
+    renderTxnSubcats();
     renderTxnAccounts();
     renderTxnToAccounts();
     openSheet('txn');
@@ -831,6 +851,7 @@
     const date = /^\d{4}-\d{2}-\d{2}$/.test($('#txnDate').value) ? $('#txnDate').value : todayStr();
     const time = /^\d{2}:\d{2}$/.test($('#txnTime').value) ? $('#txnTime').value : '';
     const note = $('#txnNote').value.trim();
+    const subcat = txnType === 'transfer' ? '' : String(txnSubcat || '').trim().slice(0, 24);
     if (txnType === 'transfer') {
       if (!txnAccountId || !accounts.some((a) => a.id === txnAccountId)) { toast('选一下转出账户'); return; }
       if (!txnToId || !accounts.some((a) => a.id === txnToId)) { toast('选一下转入账户'); return; }
@@ -844,7 +865,7 @@
       if (t) {
         // 先撤销旧值对账户余额的影响，再按新值记账（改金额/改类型/改账户都能算对）
         applyAccountDelta(t, -1);
-        t.type = txnType; t.amount = round2(amount); t.category = category;
+        t.type = txnType; t.amount = round2(amount); t.category = category; t.subcat = subcat;
         t.merchant = merchant; t.date = date; t.time = time; t.note = note;
         t.accountId = txnAccountId || '';
         t.toAccountId = transferTo;
@@ -855,7 +876,7 @@
       toast(txnType === 'transfer' ? '已保存转账' : '已保存修改');
     } else {
       const tx = {
-        id: uid(), type: txnType, amount: round2(amount), category: category,
+        id: uid(), type: txnType, amount: round2(amount), category: category, subcat: subcat,
         merchant, date, time, note, accountId: txnAccountId || '', toAccountId: transferTo, source: pendingSource || 'manual',
         rawText: pendingRaw || '', hash: '', createdAt: Date.now()
       };
@@ -944,9 +965,10 @@
     if (!parsed) return { seenKey: h, added: null };
     if (isDuplicate(parsed)) return { seenKey: h, added: null };
     const app = appLabel(String(pkg || ''));
+    const notifCat = validCat(parsed.type, parsed.category);
     const tx = {
       id: uid(), type: parsed.type, amount: round2(parsed.amount),
-      category: validCat(parsed.type, parsed.category),
+      category: notifCat, subcat: P.inferSubcat(parsed.type, notifCat, parsed.merchant || '', rawText),
       merchant: parsed.merchant || (parsed.type === 'expense' ? '其他支出' : '其他收入'),
       date: parsed.date, time: parsed.time || pad2(new Date(when).getHours()) + ':' + pad2(new Date(when).getMinutes()),
       note: '自动记账 · ' + app, accountId: guessAccountId(app, rawText),
@@ -1042,6 +1064,8 @@
     }
     // 分类用「最终商户 + 原文 + 收银台上下文」一起判：兜底商户「淘宝闪购」本身带「闪购」→ 餐饮
     const category = validCat(type, P.inferCategory(type, merchant, fullText));
+    // 子分类：AI订阅 认品牌（DeepSeek/ChatGPT…），餐饮 认外卖/咖啡奶茶/早餐；认不出留空让用户点选
+    const subcat = P.inferSubcat(type, category, merchant, fullText);
     const rounded = round2(amount);
     // 去重键用「来源 App + 金额 + 页面文本 + 日期 + 时间」，不再混入上报时刻：
     // 这样同一张账单详情（带「创建时间」）反复打开时，解析出的日期时间一致，只记一次。
@@ -1086,6 +1110,7 @@
         }
         dupT.merchant = merchant;
         dupT.category = category;
+        dupT.subcat = subcat;
         dupT.note = (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName;
         dupT.rawText = rawText.slice(0, 600);
         try { saveTxns(); saveAccounts(); } catch (e) {}
@@ -1094,7 +1119,7 @@
       return null;
     }
     const tx = {
-      id: uid(), type, amount: rounded, category, merchant, date, time,
+      id: uid(), type, amount: rounded, category, subcat, merchant, date, time,
       note: (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName,
       accountId: guessAccountId(appName, rawText),
       source: 'access', rawText: rawText.slice(0, 600), hash: h, createdAt: Date.now()
@@ -1141,6 +1166,7 @@
     if (!raw) { toast('先贴一段支付文字'); return; }
     const p = P.parsePayment(raw, { now: new Date() });
     if (!p || p.amount == null || !(p.amount > 0)) { toast('没认出金额，检查一下文字'); return; }
+    p.subcat = P.inferSubcat(p.type, p.category, p.merchant, raw);
     closeSheets();
     openTxnSheet(null, p, { source: 'text', rawText: raw, title: '确认账目' });
   }
@@ -1177,7 +1203,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.5.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.6.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1240,14 +1266,35 @@
       const b = e.target.closest('button[data-type]'); if (!b) return;
       txnType = b.dataset.type === 'income' ? 'income' : (b.dataset.type === 'transfer' ? 'transfer' : 'expense');
       txnCat = txnType === 'transfer' ? '转账' : (txnType === 'income' ? '其他收入' : '餐饮');
+      txnSubcat = '';
       syncTxnTypeFields();
       renderTxnCats();
+      renderTxnSubcats();
       renderTxnAccounts();
       renderTxnToAccounts();
     });
     $('#txnCats').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-cat]'); if (!b) return;
-      txnCat = b.dataset.cat; renderTxnCats();
+      const prev = txnCat;
+      txnCat = b.dataset.cat;
+      renderTxnCats();
+      if (txnCat !== prev) {
+        // 换大类：按商户/原文重新认子分类（认不出就清空，让用户自己点）
+        txnSubcat = P.inferSubcat(txnType, txnCat, (($('#txnMerchant') || {}).value || ''), pendingRaw) || '';
+      }
+      renderTxnSubcats();
+    });
+    const txnSubcatsEl = $('#txnSubcats');
+    if (txnSubcatsEl) txnSubcatsEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-subcat]'); if (!b) return;
+      const v = b.dataset.subcat;
+      txnSubcat = txnSubcat === v ? '' : v;   // 再点一次取消
+      renderTxnSubcats();
+    });
+    const txnSubcatInput = $('#txnSubcat');
+    if (txnSubcatInput) txnSubcatInput.addEventListener('input', () => {
+      txnSubcat = txnSubcatInput.value.trim().slice(0, 24);
+      $$('#txnSubcats .chip').forEach((c) => c.classList.toggle('on', c.dataset.subcat === txnSubcat));
     });
     const txnAccountsEl = $('#txnAccounts');
     if (txnAccountsEl) txnAccountsEl.addEventListener('click', (e) => {
