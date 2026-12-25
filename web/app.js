@@ -460,7 +460,7 @@
     if (n >= 100) return String(Math.round(n));
     return String(Math.round(n * 100) / 100);
   }
-  const CAT_COLORS = { '餐饮': '#f2994a', '交通': '#4a9fe8', '购物': '#8b7bf7', '日用': '#34b6c9', '娱乐': '#e07ab3', '医疗': '#e05656', '住房': '#8fbf4a', '通讯': '#c9a227', '学习': '#b06b3c', '人情': '#e85d75', '其他': '#9aa7a5', '工资': '#2f9e7a', '奖金': '#3fae8a', '退款': '#5b8def', '理财': '#e0a63a', '红包': '#e2686b', '其他收入': '#9aa7a5' };
+  const CAT_COLORS = { '餐饮': '#f2994a', '交通': '#4a9fe8', '购物': '#8b7bf7', '日用': '#34b6c9', '娱乐': '#e07ab3', '医疗': '#e05656', '住房': '#8fbf4a', '通讯': '#c9a227', '学习': '#b06b3c', 'AI订阅': '#6a5cff', '人情': '#e85d75', '其他': '#9aa7a5', '工资': '#2f9e7a', '奖金': '#3fae8a', '退款': '#5b8def', '理财': '#e0a63a', '红包': '#e2686b', '其他收入': '#9aa7a5' };
   const CAT_FALLBACK = ['#4a9fe8', '#f2994a', '#8b7bf7', '#34b6c9', '#e07ab3', '#e05656', '#8fbf4a', '#c9a227', '#b06b3c', '#e85d75', '#5b8def', '#9aa7a5'];
   function catColor(cat) { return CAT_COLORS[cat] || CAT_FALLBACK[Math.abs(hashStr(String(cat || ''))) % CAT_FALLBACK.length]; }
   function txnsOfDay(day) { return txns.filter((t) => String(t.date || '') === day); }
@@ -1050,16 +1050,45 @@
     // 同一笔支付被服务重复上报时，避免在很短时间内重复入账；两笔真实同价消费间隔通常更长
     // 但「支付 App 先报（微信付款/支付宝付款/云闪付付款…）→ 商家 App 后报（淘宝闪购/高德打车/店名）」
     // 时，后一条的商户/分类更具体：把已有那笔升级成新的商户/分类/备注，不新增第二笔，也不动账户（保留支付 App 猜到的那个，如微信零钱）
-    const dupT = txns.find((t) => t.source === 'access' && t.type === type
-      && Math.abs(t.amount - rounded) < 0.005 && Math.abs((Number(t.createdAt) || 0) - Date.now()) < 90000);
+    // 另外两种情况也按同一笔合并：
+    //  ① 支付 App 的「支付成功」页抓到实付（微信 ¥36.26），商家 App 的收银台合计/实付可能是另一个数（¥33.36/¥30.30），
+    //     金额相同匹配不上 → 只要相差不大（≤ max(6, 20%)）且一边是「XX付款」兜底、另一边是具体商户（淘宝闪购/店名），
+    //     也合并为一条：保留支付 App 的金额与账户（实付最准），商户/分类换成商家 App 的（淘宝闪购/店名）；
+    //  ② 同一页面隔了一两分钟又上报（签名变了但金额相同）→ 窗口放宽到 180 秒，仍按同额合并。
+    const payGeneric = /^(?:微信|支付宝|云闪付|银行|支付|短信)付款$/;
+    const genericMerchant = /^(?:微信|支付宝|云闪付|淘宝|拼多多|京东|高德|美团|饿了么|银行|支付|短信)付款$/;
+    const dupT = txns.find((t) => {
+      if (t.source !== 'access' || t.type !== type) return false;
+      if (Math.abs((Number(t.createdAt) || 0) - Date.now()) >= 180000) return false;
+      if (Math.abs(t.amount - rounded) < 0.005) return true;
+      const tGeneric = genericMerchant.test(String(t.merchant || ''));
+      const newGeneric = genericMerchant.test(merchant);
+      // 跨金额合并只针对「已有是支付 App 的实付兜底（微信付款/支付宝付款/云闪付付款…）→ 新的是商家 App 的具体商户（淘宝闪购/店名）」：
+      // 支付页的实付和淘宝收银台的合计可能是两个数（36.26 vs 30.30），但同一笔订单。
+      // 同一购物 App 的兜底（淘宝付款 → 淘宝闪购）金额本就同源，只有金额相同才算同一笔，避免把两单相邻外卖并成一单。
+      return payGeneric.test(String(t.merchant || '')) && !genericMerchant.test(merchant)
+        && Math.abs(t.amount - rounded) <= Math.max(6, rounded * 0.2);
+    });
     if (dupT) {
-      const genericMerchant = /^(?:微信|支付宝|云闪付|淘宝|拼多多|京东|高德|银行|支付|短信)付款$/;
       if (genericMerchant.test(String(dupT.merchant || '')) && !genericMerchant.test(merchant)) {
+        const keepPaymentAmount = payGeneric.test(String(dupT.merchant || ''));
+        if (!keepPaymentAmount && Math.abs(dupT.amount - rounded) >= 0.005) {
+          // 同 App 兜底 → 具体：金额没被支付 App 的实付兜着，换成新值（并同步账户余额）
+          const oldAmt = dupT.amount;
+          dupT.amount = rounded;
+          if (dupT.accountId) {
+            const a = accounts.find((x) => x.id === dupT.accountId);
+            if (a) {
+              const d = (type === 'income' ? rounded - oldAmt : oldAmt - rounded);
+              a.balance = round2((Number(a.balance) || 0) + d);
+            }
+          }
+        }
         dupT.merchant = merchant;
         dupT.category = category;
         dupT.note = (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName;
         dupT.rawText = rawText.slice(0, 600);
-        try { saveTxns(); } catch (e) {}
+        try { saveTxns(); saveAccounts(); } catch (e) {}
         return dupT;
       }
       return null;
@@ -1148,7 +1177,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.4.2', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.5.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
