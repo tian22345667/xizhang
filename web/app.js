@@ -161,15 +161,20 @@
     if (!list.length) return '';
     const byType = (type) => list.find((a) => a.type === type);
     const byName = (re) => list.find((a) => re.test(a.name));
+    // 「抖音零钱」不是微信零钱：抖音常是「零钱 + 银行卡」组合支付，不能把整笔猜成任一账户
+    const isDouyinApp = /抖音|aweme|douyin/i.test(String(appName || ''));
+    const isDouyinPay = isDouyinApp && /零钱/.test(text);
+    const douyinSplit = isDouyinPay && /银行|储蓄卡|信用卡|借记卡/.test(text);
+    if (douyinSplit) return '';
     // 微信支付页的「支付方式 零钱」优先于页面上列的银行卡选项（零钱支付最显眼，卡列表常是「更多方式」）
     if (/微信/.test(String(appName || '')) && /零钱|零钱通/.test(text)) { const a = byType('微信') || byName(/零钱|微信/); if (a) return a.id; }
     for (const a of list) {
       if (a.name && a.name.length >= 2 && text.indexOf(a.name) >= 0) return a.id;
     }
-    if (/零钱|零钱通/.test(text)) { const a = byType('微信') || byName(/零钱|微信/); if (a) return a.id; }
+    if (/零钱|零钱通/.test(text) && !isDouyinApp) { const a = byType('微信') || byName(/零钱|微信/); if (a) return a.id; }
     if (/花呗/.test(text)) { const a = byType('负债') || byName(/花呗/); if (a) return a.id; }
     if (/余额宝/.test(text)) { const a = byType('支付宝') || byName(/余额宝/); if (a) return a.id; }
-    if (/银行卡|储蓄卡|信用卡|银行/.test(text)) { const a = byType('银行卡') || byName(/银行|卡/); if (a) return a.id; }
+    if (/银行卡|储蓄卡|信用卡|银行/.test(text) && !isDouyinPay) { const a = byType('银行卡') || byName(/银行|卡/); if (a) return a.id; }
     const app = String(appName || '');
     if (/微信/.test(app)) { const a = byType('微信') || byName(/微信|零钱/); if (a) return a.id; }
     if (/支付宝/.test(app)) { const a = byType('支付宝') || byName(/支付宝/); if (a) return a.id; }
@@ -177,6 +182,11 @@
     if (/淘宝|天猫/.test(app)) { const a = byType('支付宝') || byType('银行卡') || byName(/支付宝|银行/); if (a) return a.id; }
     if (/拼多多/.test(app)) { const a = byType('微信') || byType('支付宝') || byType('银行卡'); if (a) return a.id; }
     if (/京东/.test(app)) { const a = byType('银行卡') || byType('支付宝') || byType('微信'); if (a) return a.id; }
+    if (/抖音/.test(app)) {
+      if (/零钱/.test(text)) return '';
+      const a = byType('银行卡') || byName(/银行|卡/);
+      if (a) return a.id;
+    }
     if (/高德/.test(app)) { const a = byType('支付宝') || byName(/支付宝/) || byType('银行卡'); if (a) return a.id; }
     if (/云闪付|银行|短信/.test(app)) { const a = byType('银行卡') || byName(/银行|卡/); if (a) return a.id; }
     return '';
@@ -765,6 +775,16 @@
       btn.style.display = hasAccessBridge() ? '' : 'none';
       btn.textContent = granted ? (connected ? '去设置' : '去重开') : '去开启';
     }
+    const nTxt = $('#notifyText'), nBtn = $('#btnGrantNotify');
+    if (nTxt) {
+      if (!hasBridge()) nTxt.textContent = '电脑浏览器预览：装到手机上才能开启';
+      else if (notificationGranted()) nTxt.textContent = '已开启 · 支付宝 / 银行 / 抖音的扣款通知会作为备用自动记账';
+      else nTxt.textContent = '未开启（推荐）· 高德免密支付等后台扣款，靠通知补记更稳';
+    }
+    if (nBtn) {
+      nBtn.style.display = hasBridge() ? '' : 'none';
+      nBtn.textContent = notificationGranted() ? '去设置' : '去开启';
+    }
   }
 
   /* ————— 账单编辑 ————— */
@@ -982,6 +1002,12 @@
     const when = Number(item.time) || Date.now();
     const parsed = P.parseNotification(rawText, { now: new Date(when) });
     if (!parsed) return { seenKey: h, added: null };
+    // 抖音支持「零钱 + 银行卡」拆分支付：银行短信只报银行卡那部分（实测 7.80 里只报 7.74），
+    // 不能当独立一笔。无障碍开启时以抖音页面/成功页 OCR 的完整金额为准，跳过这类银行/短信通知。
+    const notifApp = appLabel(String(pkg || ''));
+    if ((notifApp === '短信' || notifApp === '银行') && settings.autoAccess !== false && /抖音/.test(rawText)) {
+      return { seenKey: h, added: null };
+    }
     if (isDuplicate(parsed)) return { seenKey: h, added: null };
     const app = appLabel(String(pkg || ''));
     const notifCat = validCat(parsed.type, parsed.category);
@@ -1039,7 +1065,8 @@
     [/taobao/i, '淘宝'],
     [/pinduoduo/i, '拼多多'],
     [/jingdong/i, '京东'],
-    [/autonavi|amap/i, '高德打车']
+    [/autonavi|amap/i, '高德打车'],
+    [/aweme|douyin/i, '抖音']
   ];
   function accessAppLabel(pkg) {
     for (const [re, name] of ACCESS_APP_NAMES) if (re.test(String(pkg || ''))) return name;
@@ -1062,12 +1089,14 @@
     if (!(amount > 0)) amount = Number(parsed.amount) || Number(parsedRaw.amount);
     if (!(amount > 0)) return null;
     const appName = accessAppLabel(payload.pkg);
+    const isDouyin = /aweme|douyin/i.test(String(payload.pkg || ''));
     // 钱进账：收款到账 / 退款到账。只认明确到账字样，且排除付款方视角的「对方已收…」。
     const refund = /退款|退回/.test(rawText);
     const incomeText = /你已收款|已收款|收款到账|收款成功|已收钱|存入零钱|存入余额|退款成功|已退款|退款到账|已退回|转账收款|转账到余额|收款到余额|收钱码收款|收款码收款|二维码收款|收款码到账|红包到账|收到红包|转账到账/.test(rawText) && !/对方已收/.test(rawText);
-    const type = (parsedRaw.type === 'income' && incomeText) ? 'income' : 'expense';
-    const date = parsedRaw.date || ymd(when);
-    const time = parsedRaw.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
+    // 抖音只在「支付成功」页或已付款订单页上报，方向固定是支出（订单页的「申请退款」按钮不算退款）
+    const type = isDouyin ? 'expense' : ((parsedRaw.type === 'income' && incomeText) ? 'income' : 'expense');
+    const date = isDouyin ? ymd(when) : (parsedRaw.date || ymd(when));
+    const time = isDouyin ? (pad2(when.getHours()) + ':' + pad2(when.getMinutes())) : (parsedRaw.time || (pad2(when.getHours()) + ':' + pad2(when.getMinutes())));
     let merchant = String(parsedRaw.merchant || '').trim();
     if (!merchant || /^未命名/.test(merchant)
         || /支付成功|付款成功|交易成功|下单成功|订单提交成功|订单已提交|已下单|备餐中|商家备餐|已接单|骑手|查看订单|订单详情|前往查看|继续购物|返回首页|立即查看|再来一单|预计送达|订单号|支付方式|已支付|已付款|已收款|对方已收|收款方|付款方式|收款到账|实付款?|待支付|订单已|^订单|完成|收货地址|收货人|配送地址|配送至|送至|行程|费用明细|车费|已扣款|自动扣款|一键付款|去评价|司机|零钱余额|余额|收款时间|转账时间|存入零钱|资金已存入|七日年化|小金库|再添一笔|收钱码|收款码|二维码收款|转账收款|转账到余额|红包到账|收到红包|账号|账户|卡号|尾号|储蓄卡|信用卡|借记卡|^银行|银行$|淘金币|可抵|下单领福利|领福利|确认收货|逛逛好物|保障中|送你|购机会|领取使用|元购|元\d+件|换一换|再下|抽奖|天天红包|猜你喜欢|包邮|已售|月销|好评|加入购物车|立即购买|去领取|顺手买|官方立减|优惠价|百亿补贴|假一赔十|破损包退|淘工厂|回来自|去购买|店铺推荐|返回商家|回首页|去首页|首页|关闭|查看详情|已自动记账|已自动记好一笔|^\/\s*来源|^分类$|^付款账户|^备注$/.test(merchant)) {
@@ -1081,10 +1110,13 @@
           : (/高德/.test(appName) ? '高德打车'
             : (/淘宝闪购/.test(appName) || (/^淘宝/.test(appName) && /闪购|外卖|急送|骑手|商家已接单/.test(fullText)) ? '淘宝闪购' : appName + '付款'))));
     }
+    // 抖音成功页/订单页是 H5（无无障碍文本、靠 OCR），页面下方还混着推荐商品的价格和标题，
+    // 不能按普通页面从文案里猜商户/分类；订单本身就是抖音商城购物。
+    if (isDouyin) merchant = '抖音商城';
     // 分类用「最终商户 + 原文 + 收银台上下文」一起判：兜底商户「淘宝闪购」本身带「闪购」→ 餐饮
-    const category = validCat(type, P.inferCategory(type, merchant, fullText));
+    const category = isDouyin ? '购物' : validCat(type, P.inferCategory(type, merchant, fullText));
     // 子分类：AI订阅 认品牌（DeepSeek/ChatGPT…），餐饮 认外卖/咖啡奶茶/早餐；认不出留空让用户点选
-    const subcat = P.inferSubcat(type, category, merchant, fullText);
+    const subcat = isDouyin ? '' : P.inferSubcat(type, category, merchant, fullText);
     const rounded = round2(amount);
     // 去重键用「来源 App + 金额 + 页面文本 + 日期 + 时间」，不再混入上报时刻：
     // 这样同一张账单详情（带「创建时间」）反复打开时，解析出的日期时间一致，只记一次。
@@ -1100,10 +1132,36 @@
     //  ② 同一页面隔了一两分钟又上报（签名变了但金额相同）→ 窗口放宽到 180 秒，仍按同额合并。
     const payGeneric = /^(?:微信|支付宝|云闪付|银行|支付|短信)付款$/;
     const genericMerchant = /^(?:微信|支付宝|云闪付|淘宝|拼多多|京东|高德|美团|饿了么|银行|支付|短信)付款$/;
+    // 同一笔支付可能先由通知记过（如支付宝自动扣款同时发通知 + 账单详情里有「自动扣款成功」）。
+    // 通知已经记过同额、同分钟的一笔时，不再重复入账；通知商户太笼统而账单更具体时顺手补全。
+    const autoDup = txns.find((t) => {
+      if (t.source !== 'auto' || t.type !== type) return false;
+      if (Math.abs((Number(t.amount) || 0) - rounded) >= 0.005 || t.date !== date) return false;
+      return !t.time || Math.abs(timeToMin(t.time) - timeToMin(time)) <= 2;
+    });
+    if (autoDup) {
+      const autoGeneric = /^(?:银行卡消费|银行卡入账|支付宝消费|支付宝收款|微信消费|微信收款|其他支出|其他收入|未命名支出|未命名收入)$/.test(String(autoDup.merchant || ''));
+      if (autoGeneric && merchant && !genericMerchant.test(merchant) && !/^未命名/.test(merchant)) {
+        autoDup.merchant = merchant;
+        autoDup.category = category;
+        autoDup.subcat = subcat;
+        autoDup.note = (type === 'income' ? (refund ? '退款自动记账 · ' : '收款自动记账 · ') : '支付成功自动记账 · ') + appName;
+        autoDup.rawText = rawText.slice(0, 600);
+        try { saveTxns(); } catch (e) {}
+      }
+      return autoDup;
+    }
     const dupT = txns.find((t) => {
       if (t.source !== 'access' || t.type !== type) return false;
       if (Math.abs((Number(t.createdAt) || 0) - Date.now()) >= 180000) return false;
-      if (Math.abs(t.amount - rounded) < 0.005) return true;
+      const sameAmount = Math.abs(t.amount - rounded) < 0.005;
+      if (isDouyin) {
+        // 抖音只和 3 分钟内的另一笔抖音记录合并（且金额必须相同）：不能把其它渠道的兜底记录
+        // （如 1 分钟前支付宝 ¥8.00）按跨金额规则并到新一笔抖音 ¥7.80 上。
+        const sameDouyin = /抖音/.test(String(t.note || '')) || t.merchant === '抖音商城';
+        return sameAmount && sameDouyin;
+      }
+      if (sameAmount) return true;
       const tGeneric = genericMerchant.test(String(t.merchant || ''));
       const newGeneric = genericMerchant.test(merchant);
       // 跨金额合并只针对「已有是支付 App 的实付兜底（微信付款/支付宝付款/云闪付付款…）→ 新的是商家 App 的具体商户（淘宝闪购/店名）」：
@@ -1217,7 +1275,6 @@
   }
   function grantNotify() {
     if (!hasBridge()) { toast('请把 App 装到手机上再开启'); return; }
-    if (notificationGranted()) { toast('通知使用权已经开启了'); return; }
     try { window.XiZhang.openNotificationAccess(); } catch (e) { toast('打不开设置，请手动到系统设置里找「通知使用权」→「汐账」'); }
   }
   function grantAccess() {
@@ -1229,7 +1286,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.7.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.8.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1409,6 +1466,8 @@
     $('#pasteParse').addEventListener('click', parsePaste);
     const btnGrantAccess = $('#btnGrantAccess');
     if (btnGrantAccess) btnGrantAccess.addEventListener('click', grantAccess);
+    const btnGrantNotify = $('#btnGrantNotify');
+    if (btnGrantNotify) btnGrantNotify.addEventListener('click', grantNotify);
     const accessToggle = $('#accessToggle');
     if (accessToggle) accessToggle.addEventListener('change', (e) => {
       settings.autoAccess = !!e.target.checked; saveSettings(); syncAutoAccessSetting(); updateAutoStatus();

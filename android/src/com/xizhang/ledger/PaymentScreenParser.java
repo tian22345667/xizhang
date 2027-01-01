@@ -1,5 +1,6 @@
 package com.xizhang.ledger;
 
+import java.util.Calendar;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,11 +17,12 @@ public final class PaymentScreenParser {
         "com.taobao.taobao",           // 淘宝
         "com.xunmeng.pinduoduo",       // 拼多多
         "com.jingdong.app.mall",       // 京东
-        "com.autonavi.minimap"         // 高德打车
+        "com.autonavi.minimap",        // 高德打车
+        "com.ss.android.ugc.aweme"     // 抖音（商城/支付）
     };
 
     private static final Pattern LABEL_AMOUNT = Pattern.compile(
-        "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额|合计|总计)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+        "(?:实付价?款?|付款金额|支付金额|交易金额|订单金额|消费金额|合计|总计)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     /**
      * 收银台页上的应付金额：淘宝/闪购的确认页会在「使用密码 / 立即支付 / 确认付款」旁标出实付金额
      * （2026-12-20 淘宝闪购：商品区先出现 ¥2.98、收银台区才是「使用密码 ¥15.00」，取错成商品价）。
@@ -33,13 +35,13 @@ public final class PaymentScreenParser {
      * contains 合计 — that once produced a 0.03 record for a ¥27.06 payment.
      */
     private static final Pattern STRONG_LABEL_AMOUNT = Pattern.compile(
-        "(?:实付款?|付款金额|支付金额|交易金额|订单金额|消费金额)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+        "(?:实付价?款?|付款金额|支付金额|交易金额|订单金额|消费金额)[:：]?[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
         "[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
     private static final Pattern YUAN_AMOUNT = Pattern.compile(
         "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*元");
     private static final Pattern PURE_AMOUNT = Pattern.compile(
-        "^[¥￥]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)$");
+        "^[¥￥]?[-+]?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)$");
 
     private static final String[] SUCCESS_WORDS = {
         "支付成功", "付款成功", "支付完成", "付款完成", "交易成功", "已支付", "已付款"
@@ -415,13 +417,129 @@ public final class PaymentScreenParser {
     };
 
     public static boolean isAlipaySuccess(String raw) {
+        return isAlipaySuccess(raw, System.currentTimeMillis());
+    }
+
+    public static boolean isAlipaySuccess(String raw, long nowMs) {
         if (raw == null) return false;
         String s = compact(raw);
         if (s.isEmpty()) return false;
         s = stripPromo(s);
         if (containsAny(s, FAIL_WORDS)) return false;
+        // 高德打车等「免密支付」的扣款结果不写「支付成功」，而是在支付宝账单详情里写
+        // 「自动扣款成功」。只认带精确「支付时间」且足够新的详情页，绝不凭账单列表/旧账单记账。
+        if (isAlipayAutoDebitSuccess(raw, nowMs)) return true;
         if (!containsAny(s, ALIPAY_STRONG_SUCCESS_WORDS)) return false;
         return extractAmount(raw) != null;
+    }
+
+    /** 支付宝账单详情里的「支付时间 2026-12-31 16:15:00」。 */
+    private static final Pattern AUTO_DEBIT_TIME = Pattern.compile(
+        "支付时间\\s*[:：]?\\s*(20\\d{2})[-/年.](\\d{1,2})[-/月.](\\d{1,2})日?\\s*(\\d{1,2}):(\\d{2})");
+    private static final long AUTO_DEBIT_FRESH_PAST_MS = 2 * 60 * 60 * 1000L;
+    private static final long AUTO_DEBIT_CLOCK_SKEW_MS = 10 * 60 * 1000L;
+
+    /**
+     * 支付宝免密扣款（高德打车等）的账单详情成功判定：
+     * 页面必须出现「自动扣款成功 / 扣款成功 / 代扣成功」，带精确「支付时间」，且支付时间在
+     * 最近 2 小时内。账单列表只有「昨天 16:15」这类相对时间，旧账单也超过 2 小时，都不会入账。
+     */
+    public static boolean isAlipayAutoDebitSuccess(String raw) {
+        return isAlipayAutoDebitSuccess(raw, System.currentTimeMillis());
+    }
+
+    public static boolean isAlipayAutoDebitSuccess(String raw, long nowMs) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        s = stripPromo(s);
+        if (!(s.contains("自动扣款成功") || s.contains("扣款成功") || s.contains("代扣成功"))) return false;
+        if (containsAny(s, FAIL_WORDS)) return false;
+        Matcher m = AUTO_DEBIT_TIME.matcher(raw);
+        if (!m.find()) return false;
+        try {
+            int y = Integer.parseInt(m.group(1));
+            int mo = Integer.parseInt(m.group(2));
+            int d = Integer.parseInt(m.group(3));
+            int h = Integer.parseInt(m.group(4));
+            int mi = Integer.parseInt(m.group(5));
+            Calendar cal = Calendar.getInstance();
+            cal.setLenient(false);
+            cal.set(y, mo - 1, d, h, mi, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            long payAt = cal.getTimeInMillis();
+            long delta = nowMs - payAt;
+            if (delta < -AUTO_DEBIT_CLOCK_SKEW_MS || delta > AUTO_DEBIT_FRESH_PAST_MS) return false;
+        } catch (Exception e) {
+            return false;
+        }
+        return extractAmount(raw) != null;
+    }
+
+    private static final String[] DOUYIN_FAIL_WORDS = {
+        "支付失败", "付款失败", "交易失败", "交易关闭", "支付取消", "取消支付",
+        "待支付", "待付款", "等待付款", "未支付", "订单已关闭"
+    };
+
+    /**
+     * 支付宝「账单」列表页（XRiverActivity）：一整页交易摘要，既有本月合计也有别的订单/退款。
+     * 这一页绝不能整页扫描入账，只认点进去后的单笔账单详情。
+     */
+    public static boolean isAlipayBillList(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        return s.contains("搜索交易记录") || s.contains("我的账单贴纸")
+                || (s.contains("全部") && s.contains("支出") && s.contains("转账") && s.contains("退款")
+                    && s.contains("订单") && s.contains("筛选"));
+    }
+
+    /**
+     * 抖音支付成功页（H5，读不到无障碍文字，只能 OCR）：核心文案是「支付成功」，
+     * 但金额不在成功页上——成功页还混有推荐商品的价格，绝不能从这一页提取金额。
+     */
+    public static boolean isDouyinSuccessPage(String raw) {
+        if (raw == null) return false;
+        String s = stripPromo(compact(raw));
+        if (s.isEmpty()) return false;
+        if (containsAny(s, DOUYIN_FAIL_WORDS)) return false;
+        return s.contains("支付成功") || s.contains("付款成功");
+    }
+
+    /**
+     * 抖音付款后的订单详情页（同样常是 H5/自绘，只能 OCR）：「实付 ¥7.80」+ 打包中/待发货等。
+     * 不把「申请退款」「7天无理由退货」当失败或收入；调用方还要求金额与收银台暂存金额一致。
+     */
+    public static boolean isDouyinOrderPaidPage(String raw) {
+        if (raw == null) return false;
+        String s = compact(raw);
+        if (s.isEmpty()) return false;
+        if (containsAny(s, DOUYIN_FAIL_WORDS)) return false;
+        // 必须同时有订单页特征：成功页的「订单报销 · 订单实付¥19.9」也会出现「实付」二字，
+        // 不能把成功页误当成订单页。
+        boolean orderCue = s.contains("订单编号") || s.contains("打包中")
+                || s.contains("待发货") || s.contains("待收货");
+        if (!orderCue) return false;
+        boolean paidStatus = s.contains("打包中") || s.contains("待发货")
+                || (s.contains("订单编号") && (s.contains("已支付") || s.contains("支付成功") || s.contains("付款成功")));
+        if (!paidStatus) return false;
+        return extractDouyinOrderAmount(raw) != null;
+    }
+
+    private static final Pattern DOUYIN_ORDER_PAID_AMOUNT = Pattern.compile(
+        "(?<!订单)实付款?(?:金额)?\\s*[:：]?\\s*[¥￥]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)");
+
+    /**
+     * 抖音订单详情页的实付金额。页面顶部先有商品原价（如 ¥24.80），底部才写「实付 ¥7.80」；
+     * 通用 extractAmount 会先抓到原价，所以这里只认「实付」后面的金额，避免用错金额。
+     */
+    public static String extractDouyinOrderAmount(String raw) {
+        if (raw == null) return null;
+        String s = compact(raw);
+        if (s.isEmpty()) return null;
+        Matcher m = DOUYIN_ORDER_PAID_AMOUNT.matcher(s);
+        if (!m.find()) return null;
+        return cleanNumber(m.group(1));
     }
 
     /** True when the page is a completed 收款 / 退款到账 (money in) page with a usable amount. */

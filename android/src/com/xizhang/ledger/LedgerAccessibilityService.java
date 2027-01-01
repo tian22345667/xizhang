@@ -52,7 +52,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
         "支付成功", "付款成功", "支付完成", "付款完成", "交易成功", "转账成功",
         "已支付", "已付款", "已收钱", "收款到账", "收款成功", "对方已收",
         "实付", "支付金额", "付款金额", "交易金额", "交易单号", "收款方", "付款方式",
-        "¥", "￥"
+        "实付价", "立即支付", "确认付款", "¥", "￥"
     };
 
     /** WeChat / Alipay / UnionPay activities that can actually show a payment result. */
@@ -230,6 +230,75 @@ public class LedgerAccessibilityService extends AccessibilityService {
             getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
                     .remove(SP_PENDING_PAY).remove(SP_PENDING_PAY_AT).commit();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 抖音商城（com.ss.android.ugc.aweme）：收银台是商品详情页里的半屏（Activity 仍是
+     * ProductDetailV2Activity，文字可读），点「立即支付」后经过 CJPay/DyPay 的加载页，最终落在
+     * AnnieXHostActivity 的 H5 成功页（无障碍树没有文字，只能 OCR）。成功页只写「支付成功」，
+     * 不显示实付金额，旁边还混着推荐商品的价格——所以金额只认收银台暂存的应付金额。
+     */
+    private static final String DOUYIN_PKG = "com.ss.android.ugc.aweme";
+    private static final long PENDING_DOUYIN_TTL_MS = 10 * 60 * 1000L;
+    private static final String SP_PENDING_DOUYIN_AMOUNT = "pending_douyin_amount";
+    private static final String SP_PENDING_DOUYIN_AT = "pending_douyin_at";
+    private static final String SP_PENDING_DOUYIN_TEXT = "pending_douyin_text";
+    private String pendingDouyinAmount = "";
+    private long pendingDouyinAt = 0L;
+    private String pendingDouyinText = "";
+
+    private void rememberPendingDouyinAmount(String amount, String text) {
+        pendingDouyinAmount = amount;
+        pendingDouyinText = text == null ? "" : (text.length() > 1500 ? text.substring(0, 1500) : text);
+        pendingDouyinAt = System.currentTimeMillis();
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .putString(SP_PENDING_DOUYIN_AMOUNT, amount)
+                    .putString(SP_PENDING_DOUYIN_TEXT, pendingDouyinText)
+                    .putLong(SP_PENDING_DOUYIN_AT, pendingDouyinAt).commit();
+        } catch (Throwable ignored) {
+        }
+        log("抖音收银台暂存金额 " + amount);
+    }
+
+    private String freshPendingDouyinAmount() {
+        long now = System.currentTimeMillis();
+        try {
+            SharedPreferences sp = getSharedPreferences("xizhang_access", Context.MODE_PRIVATE);
+            String a = sp.getString(SP_PENDING_DOUYIN_AMOUNT, "");
+            long at = sp.getLong(SP_PENDING_DOUYIN_AT, 0L);
+            if (!a.isEmpty() && now - at <= PENDING_DOUYIN_TTL_MS) {
+                pendingDouyinAmount = a;
+                pendingDouyinAt = at;
+                pendingDouyinText = sp.getString(SP_PENDING_DOUYIN_TEXT, "");
+                return a;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private void clearPendingDouyinAmount() {
+        pendingDouyinAmount = "";
+        pendingDouyinAt = 0L;
+        pendingDouyinText = "";
+        try {
+            getSharedPreferences("xizhang_access", Context.MODE_PRIVATE).edit()
+                    .remove(SP_PENDING_DOUYIN_AMOUNT).remove(SP_PENDING_DOUYIN_AT)
+                    .remove(SP_PENDING_DOUYIN_TEXT).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean sameMoney(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        try {
+            double x = Double.parseDouble(a.replace(",", ""));
+            double y = Double.parseDouble(b.replace(",", ""));
+            return Math.abs(x - y) < 0.005;
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -446,7 +515,9 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 // WINDOW_STATE_CHANGED also fires for plain views (android.widget.FrameLayout,
                 // android.view.View) on some roms; those must not replace the package's activity,
                 // or the payment-page gate in scanNow would reject real payment pages.
-                if (isActivityClass(cls)) packageClass.put(pkg, cls);
+                if (isActivityClass(cls) && (!DOUYIN_PKG.equals(pkg) || isDouyinRealActivityClass(cls))) {
+                    packageClass.put(pkg, cls);
+                }
             }
             long wNow = SystemClock.uptimeMillis();
             if ("com.eg.android.AlipayGphone".equals(pkg) || "com.unionpay".equals(pkg)) {
@@ -455,6 +526,32 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 if (isPaymentActivity(pkg, cls)) lastPayAppAt = wNow;
             } else if ("com.tencent.mm".equals(pkg)) {
                 if (shouldOcrOnState(pkg, cls)) lastPayAppAt = wNow;
+            }
+            if (DOUYIN_PKG.equals(pkg)) {
+                // 抖音商城：收银台（可读树）→ CJPay/DyPay 支付中 → AnnieXHostActivity 的 H5 成功页/订单页（空树，需 OCR）。
+                // 半屏收银台/弹层会以 PlatformPanelStyleDialog 等对话框窗口出现，W 事件里的 cls
+                // 不是 Activity；用 activityFor 回退到最近的真实 Activity（商品详情/SplashActivity）。
+                String act = activityFor(pkg, event.getWindowId());
+                boolean overlay = isDouyinOverlayClass(cls) || isDouyinOverlayClass(act);
+                boolean payPhase = isDouyinPayPhase(act);
+                boolean checkout = isDouyinCheckoutActivity(act) || overlay;
+                if (payPhase) lastPayAppAt = wNow;
+                boolean returning = lastPayAppAt > 0 && wNow - lastPayAppAt < SHOP_OCR_WINDOW_MS;
+                boolean doOcr = isDouyinOcrActivity(act) && (returning || payPhase);
+                log("W " + pkg + " " + cls + " act=" + act + " win=" + event.getWindowId()
+                        + " 支付阶段=" + payPhase + " 收银台=" + checkout
+                        + " 返回窗=" + returning + " OCR=" + doOcr);
+                if (doOcr) {
+                    shopOcrUntil = wNow + 9000L;
+                    scheduleOcr(pkg, cls);
+                } else {
+                    ocrGen++;
+                }
+                if (checkout || payPhase || doOcr) {
+                    scheduleScan(pkg);
+                    scheduleFollowUps(pkg);
+                }
+                return;
             }
             if (AMAP_PKG.equals(pkg)) {
                 // 高德打车: pages render inside the app shell (SplashActivity) and the tree is
@@ -531,6 +628,22 @@ public class LedgerAccessibilityService extends AccessibilityService {
         if (contentBucketSample.isEmpty()) contentBucketSample = eventText(event);
         contentBucketGate = gate;
         if (!gate) return;
+        if (DOUYIN_PKG.equals(pkg)) {
+            // 抖音：只在收银台/支付阶段扫树（读收银台上的实付金额），成功页在短窗口内走 OCR。
+            String act = activityFor(pkg, event.getWindowId());
+            long cNow = SystemClock.uptimeMillis();
+            boolean payPhase = isDouyinPayPhase(act);
+            boolean checkout = isDouyinCheckoutActivity(act) || isDouyinOverlayClass(act);
+            if (payPhase) lastPayAppAt = cNow;
+            boolean recent = cNow < shopOcrUntil
+                    || (lastPayAppAt > 0 && cNow - lastPayAppAt < SHOP_OCR_WINDOW_MS);
+            if (recent && isDouyinOcrActivity(act)) {
+                if (cNow >= shopOcrUntil) shopOcrUntil = cNow + 9000L;
+                maybeScheduleOcrContent(pkg, act);
+            }
+            if (checkout || payPhase) scheduleScan(pkg);
+            return;
+        }
         if (AMAP_PKG.equals(pkg)) {
             // 高德打车: tree scan on payment cues (gate) plus an OCR fallback in the payment window.
             String act = activityFor(pkg, event.getWindowId());
@@ -639,7 +752,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
 
     /** 商家 App（淘宝闪购/高德）：自己也会报「下单成功」带商户/分类的账单。 */
     private static boolean isMerchantAppPkg(String pkg) {
-        return isShopPackage(pkg) || AMAP_PKG.equals(pkg);
+        return isShopPackage(pkg) || AMAP_PKG.equals(pkg) || DOUYIN_PKG.equals(pkg);
     }
 
     private static boolean isShopPackage(String pkg) {
@@ -694,10 +807,55 @@ public class LedgerAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /**
+     * 抖音可读树的收银台宿主：商品详情页里的半屏收银台（ProductDetailV2Activity），
+     * 以及「再买一单 / 我的订单」走主壳 SplashActivity / MainActivity 弹出的同款半屏收银台。
+     * 主壳平常也在这些 Activity 里，scanDouyinTree 会用「立即支付 + 实付价/抖音支付」确认，
+     * 不会把普通商品页/feed 当收银台。
+     */
+    private static boolean isDouyinCheckoutActivity(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lc = cls.toLowerCase(Locale.US);
+        return lc.contains("productdetail") || lc.contains("splashactivity")
+                || lc.contains("mainactivity");
+    }
+
+    /** 抖音自己的收银台/支付中页面（CJPay、DyPay 等）。 */
+    private static boolean isDouyinPayPhase(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lc = cls.toLowerCase(Locale.US);
+        return lc.contains("cjpay") || lc.contains("dypay") || lc.contains("cashier");
+    }
+
+    /**
+     * 抖音的窗口事件里混有 Dialog / 自绘 View 的类名（PlatformPanelStyleDialog、
+     * CustomRelativeLayout 等），它们不是 Activity，不能覆盖或冒充页面 Activity。
+     * 抖音这边只认类名里带 activity 的真实页面，其余回退到最近一次真实 Activity。
+     */
+    private static boolean isDouyinRealActivityClass(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lc = cls.toLowerCase(Locale.US);
+        return lc.contains("activity") && !lc.contains("dialog");
+    }
+
+    /** 抖音半屏收银台/付款弹层常以 Dialog 窗口出现（如 PlatformPanelStyleDialog）。 */
+    private static boolean isDouyinOverlayClass(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lc = cls.toLowerCase(Locale.US);
+        return lc.contains("dialog") || lc.contains("popupwindow") || lc.contains("panelstyle");
+    }
+
+    /** 抖音的 H5/自绘容器：支付成功页、付款后的订单详情页都在 AnnieXHostActivity 里。 */
+    private static boolean isDouyinOcrActivity(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lc = cls.toLowerCase(Locale.US);
+        return lc.contains("anniex");
+    }
+
     /** Try OCR shortly after a payment page opens, retrying a few times while it animates in. */
     private void scheduleOcr(final String pkg, final String cls) {
         final int gen = ++ocrGen;
-        long[] delays = (isShopPackage(pkg) || AMAP_PKG.equals(pkg))
+        long[] delays = (isShopPackage(pkg) || AMAP_PKG.equals(pkg) || DOUYIN_PKG.equals(pkg))
                 ? new long[]{500L, 1100L, 1900L, 2900L, 4200L}
                 : new long[]{700L, 1700L, 3000L};
         for (final long d : delays) {
@@ -827,39 +985,73 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 log("OCR 跳过(自己界面) " + cut(norm, 60));
                 return;
             }
+            if ("com.eg.android.AlipayGphone".equals(pkg) && PaymentScreenParser.isAlipayBillList(norm)) {
+                log("OCR 跳过(支付宝账单列表) " + cut(norm, 60));
+                return;
+            }
             // Shop pages use the order-result words only (no bare 「交易成功」), so an old order
             // list that happens to be on screen inside the window cannot book a record.
             boolean income = false;
             boolean ok;
             boolean shopPkg = isShopPackage(pkg);
+            boolean douyinPkg = DOUYIN_PKG.equals(pkg);
             // 店名（「阿花煎饺店 闪购专送」）只在订单详情/通知页出现：看到就记下，下单成功时随 ctx 传走
             if (shopPkg) {
                 String shopName = PaymentScreenParser.extractShopName(norm);
                 if (shopName != null) rememberPendingShopName(shopName);
             }
-            if (shopPkg) ok = PaymentScreenParser.isOrderPlacedSuccessPage(norm);
-            else if (AMAP_PKG.equals(pkg)) ok = PaymentScreenParser.isAlipaySuccess(norm);
-            else {
+            String amount;
+            String douyinCtx = "";
+            if (shopPkg) {
+                ok = PaymentScreenParser.isOrderPlacedSuccessPage(norm);
+                amount = PaymentScreenParser.extractAmount(norm);
+            } else if (AMAP_PKG.equals(pkg)) {
+                ok = PaymentScreenParser.isAlipaySuccess(norm);
+                amount = PaymentScreenParser.extractAmount(norm);
+            } else if (douyinPkg) {
+                // 抖音支付成功页是 H5（无障碍树为空），只能 OCR；而且成功页本身不显示实付金额
+                // （页面下方还混着推荐商品的价格）。金额只认刚才在收银台读到的应付金额；
+                // 若成功页没截到，付款后的订单详情页有「实付 ¥x」且与暂存金额一致也可入账。
+                String pending = freshPendingDouyinAmount();
+                boolean successPage = PaymentScreenParser.isDouyinSuccessPage(norm);
+                boolean orderPage = PaymentScreenParser.isDouyinOrderPaidPage(norm);
+                // 订单页顶部先出现商品原价 ¥24.80，底部才是「实付 ¥7.80」：只认实付
+                String orderAmount = orderPage ? PaymentScreenParser.extractDouyinOrderAmount(norm) : null;
+                if (successPage && !pending.isEmpty()) {
+                    ok = true;
+                    amount = pending;
+                    douyinCtx = pendingDouyinText == null ? "" : pendingDouyinText;
+                } else if (orderPage && !pending.isEmpty() && sameMoney(orderAmount, pending)) {
+                    ok = true;
+                    amount = pending;
+                    douyinCtx = pendingDouyinText == null ? "" : pendingDouyinText;
+                } else {
+                    ok = false;
+                    amount = null;
+                }
+                log("OCR 抖音 成功页=" + successPage + " 订单页=" + orderPage
+                        + " 暂存=" + pending + " 订单金额=" + orderAmount);
+            } else {
                 ok = PaymentScreenParser.isPaymentSuccess(norm);
                 if (!ok) {
                     // 收款/退款到账页面（微信「你已收款，资金已存入零钱」等）也是完成页，记成收入
                     income = PaymentScreenParser.isIncomeSuccess(norm);
                     ok = income;
                 }
+                amount = PaymentScreenParser.extractAmount(norm);
             }
-            String amount = PaymentScreenParser.extractAmount(norm);
             // 收银台（还没付款）：先记下应付金额 + 当页文字，等真的「下单成功」再入账/补分类
             boolean cashier = shopPkg && !ok && amount != null
                     && PaymentScreenParser.isPayCashierPage(norm, cls);
             if (cashier) rememberPendingShopAmount(amount, norm);
             // 支付 App（微信/支付宝/云闪付/银行）自己的收银台页：记下真正要付的实付金额，
             // 回到购物 App「下单成功」时优先用它入账（2026-12-22：淘宝合计 ¥33.36，微信支付页 ¥36.26）
-            boolean payPage = !shopPkg && !AMAP_PKG.equals(pkg) && !ok && amount != null
+            boolean payPage = !shopPkg && !AMAP_PKG.equals(pkg) && !douyinPkg && !ok && amount != null
                     && PaymentScreenParser.isPayCashierPage(norm, cls);
             if (payPage) rememberPendingPayAmount(amount);
             // 淘宝闪购「下单成功」页没有实付金额（只有淘金币「可抵 0.5 元」），用收银台金额入账；
             // 同时带上收银台页文字，让 web 侧从「汤包/骑手/闪购」等补出分类（商户来源不再取促销语）
-            String shopCtx = "";
+            String shopCtx = douyinCtx;
             if (ok && shopPkg) {
                 String pay = freshPendingPayAmount();
                 boolean usedPay = false;
@@ -880,10 +1072,11 @@ public class LedgerAccessibilityService extends AccessibilityService {
                     clearPendingShopName();
                 }
             }
+            if (ok && douyinPkg) clearPendingDouyinAmount();
             log("OCR " + cls + " 耗时=" + cost + " len=" + text.length() + " 成功=" + ok
                     + (income ? " 进账" : "") + (cashier ? " 收银台" : "") + (payPage ? " 支付页" : "")
                     + " 金额=" + amount + " 头[" + cut(norm, 60) + "]");
-            if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg) || payPage) {
+            if (ok || isShopPackage(pkg) || AMAP_PKG.equals(pkg) || douyinPkg || payPage) {
                 log("OCRTEXT " + pkg + " " + cut(norm, 800));
             }
             if (!ok || amount == null) {
@@ -893,7 +1086,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
                 return;
             }
             ocrDoneGen = gen;
-            if (isShopPackage(pkg) || AMAP_PKG.equals(pkg)) {
+            if (isShopPackage(pkg) || AMAP_PKG.equals(pkg) || douyinPkg) {
                 // One record per payment window: the user browsing order lists / an old order
                 // right after must not book a second record.
                 lastPayAppAt = 0L;
@@ -990,6 +1183,10 @@ public class LedgerAccessibilityService extends AccessibilityService {
      */
     private boolean shouldScanOnContent(AccessibilityEvent event, String pkg) {
         String activity = activityFor(pkg, event.getWindowId());
+        if (DOUYIN_PKG.equals(pkg)) {
+            if (isDouyinPayPhase(activity) || isDouyinOcrActivity(activity)) return true;
+            return looksLikePaymentText(eventText(event));
+        }
         if (AMAP_PKG.equals(pkg)) {
             // 高德 pages live in the app shell (SplashActivity), so gate on payment cues or a
             // payment-phase page; ordinary map/ride browsing stays out.
@@ -1011,7 +1208,10 @@ public class LedgerAccessibilityService extends AccessibilityService {
         // Prefer the real activity class in either bucket; view classes (FrameLayout etc.) must
         // not shadow the page class recorded by an earlier W event.
         String cls = windowClass.get(windowId);
-        if (cls != null && !cls.isEmpty() && isActivityClass(cls)) return cls;
+        if (cls != null && !cls.isEmpty() && isActivityClass(cls)
+                && (!DOUYIN_PKG.equals(pkg) || isDouyinRealActivityClass(cls))) {
+            return cls;
+        }
         String pkgCls = packageClass.get(pkg);
         if (pkgCls != null && !pkgCls.isEmpty()) return pkgCls;
         return cls == null ? "" : cls;
@@ -1039,7 +1239,7 @@ public class LedgerAccessibilityService extends AccessibilityService {
     }
 
     private static boolean isPaymentActivity(String pkg, String cls) {
-        if (cls == null || cls.isEmpty()) return false;
+        if ((cls == null || cls.isEmpty()) && !DOUYIN_PKG.equals(pkg)) return false;
         if ("com.tencent.mm".equals(pkg)) {
             if (cls.equals("com.tencent.mm.framework.app.UIPageFragmentActivity")
                     || cls.equals("com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI")
@@ -1064,6 +1264,13 @@ public class LedgerAccessibilityService extends AccessibilityService {
         }
         if (isShopPackage(pkg)) {
             return isShopPayPhase(pkg, cls);
+        }
+        if (DOUYIN_PKG.equals(pkg)) {
+            // 进店/短视频商品页路径可能弹出自绘 Dialog 窗口，W 里拿不到真实 Activity 时
+            // 仍放行读树；scanDouyinTree 只在「立即支付 + 实付价/抖音支付」同时出现时才暂存。
+            return isDouyinCheckoutActivity(cls) || isDouyinPayPhase(cls)
+                    || isDouyinOcrActivity(cls) || isDouyinOverlayClass(cls)
+                    || cls == null || cls.isEmpty();
         }
         if (AMAP_PKG.equals(pkg)) {
             // 高德 pages render inside the app shell SplashActivity; the result is recognised by
@@ -1159,6 +1366,17 @@ public class LedgerAccessibilityService extends AccessibilityService {
             log("SCAN " + pkg + " 空屏 " + lastReadDebug);
             return;
         }
+        if (DOUYIN_PKG.equals(pkg)) {
+            scanDouyinTree(pkg, act, text);
+            return;
+        }
+        if ("com.eg.android.AlipayGphone".equals(pkg) && PaymentScreenParser.isAlipayBillList(text)) {
+            // 账单列表页是整月流水摘要（还有「收入/支出/退款」合计），只认点进去的单笔详情
+            lastScanSuccess = false;
+            lastSignature = "";
+            log("SCAN " + pkg + " 跳过(支付宝账单列表) " + cut(text, 70));
+            return;
+        }
 
         // Alipay bill details / 高德 old ride records say 「交易成功」 for old transactions;
         // that word alone must not fire.
@@ -1193,6 +1411,43 @@ public class LedgerAccessibilityService extends AccessibilityService {
         lastFiredAt = now;
 
         firePayload(pkg, amount, text, "accessibility", now, "");
+    }
+
+    /**
+     * 抖音商城收银台读树：把「立即支付」旁的实付金额和下单页文字暂存，等 OCR 截到 H5 的
+     * 「支付成功」页时再由 runOcr 入账。这里绝不直接入账（商品页本身就有「实付价」）。
+     */
+    private void scanDouyinTree(String pkg, String act, String text) {
+        String compact = text.replaceAll("[\\s\\u00a0]+", "");
+        long upNow = SystemClock.uptimeMillis();
+        boolean cashier = PaymentScreenParser.isPayCashierPage(compact, act)
+                || PaymentScreenParser.isPayCashierPage(text, act);
+        if (!cashier && compact.contains("立即支付")
+                && (compact.contains("实付价") || compact.contains("实付") || compact.contains("抖音支付"))) {
+            // 商品详情页里的半屏收银台：Activity 仍是 ProductDetailV2Activity，类名不在收银台
+            // 提示词里，靠「立即支付 + 实付价/抖音支付」确认。
+            cashier = true;
+        }
+        String amount = null;
+        if (cashier) {
+            amount = PaymentScreenParser.extractAmount(compact);
+            if (amount != null) rememberPendingDouyinAmount(amount, compact);
+        } else {
+            // 用户打开收银台后又退出去（没付款）：清掉暂存的金额，避免之后在旧成功页/旧订单页
+            // 误把收银台金额当成新支付。支付进行中（15 秒内见过 CJPay/DyPay 或收银台支付文案）
+            // 不清；订单详情（含订单编号）也不清，留给 OCR 做兜底。
+            boolean payingRecently = lastPayAppAt > 0 && upNow - lastPayAppAt < 15000L;
+            boolean orderLike = compact.contains("订单编号") && compact.contains("实付");
+            String stale = freshPendingDouyinAmount();
+            if (!payingRecently && !orderLike && !stale.isEmpty()) {
+                log("SCAN " + pkg + " 离开抖音收银台，清除暂存金额 " + stale);
+                clearPendingDouyinAmount();
+            }
+        }
+        lastScanSuccess = false;
+        lastSignature = "";
+        log("SCAN " + pkg + " len=" + text.length() + " 抖音收银台=" + cashier
+                + " 暂存=" + (amount == null ? "" : amount) + " 头[" + cut(text, 70) + "]");
     }
 
     private String readActiveScreen(String pkg) {
