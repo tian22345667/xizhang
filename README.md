@@ -67,7 +67,7 @@
 
 ## 安装（直接用）
 
-1. 下载 [`release/XiZhang-v2.8.0.apk`](release/XiZhang-v2.8.0.apk)（约 6.3 MB，arm64-v8a，Android 7.0+）；也可以直接到 [**Releases**](../../releases) 页面下载（`XiZhang-v2.8.0.apk`，下载直链：<https://github.com/tian22345667/xizhang/releases/download/v2.8.0/XiZhang-v2.8.0.apk>）。
+1. 下载 [`release/XiZhang-v2.9.0.apk`](release/XiZhang-v2.9.0.apk)（约 6.3 MB，arm64-v8a，Android 7.0+）；也可以直接到 [**Releases**](../../releases) 页面下载（`XiZhang-v2.9.0.apk`，下载直链：<https://github.com/tian22345667/xizhang/releases/download/v2.9.0/XiZhang-v2.9.0.apk>）。
 2. 手机上点开安装，过程中需要允许「安装未知来源应用」。
 3. 打开汐账 → 点顶部橙色「开启自动记账」→ 在系统里打开汐账的无障碍开关：
    - **小米 / HyperOS**：设置 → 更多设置 → 辅助功能 → 通用 → 已下载的应用 → 汐账 → 开启。另外到 应用设置 → 权限 → **后台弹出界面** → 允许（不然自动记账的确认卡弹不出来）。
@@ -78,7 +78,7 @@
 
 说明：
 
-- 仓库里的 **v2.9.0 是本地构建版**（安装包见 `android/build/` 或 `release/XiZhang-v2.9.0.apk`），尚未推送到 GitHub Releases；GitHub 上当前公开的最新版本仍是 v2.8.0。
+- **v2.9.0 已发布**：安装包见 [`release/XiZhang-v2.9.0.apk`](release/XiZhang-v2.9.0.apk)，或到 [Releases](https://github.com/tian22345667/xizhang/releases/tag/v2.9.0) 下载；GitHub 上此前公开的版本是 v2.8.0。
 - 预编译 APK 是作者用自己的密钥签名的；你从源码自构建的 APK 签名不同，装不上同一台手机（需先卸载旧版）。
 - 作者在 **小米 HyperOS（Android 15 / Android 17）** 上实测过；其他品牌/系统请自行测试，欢迎反馈问题。
 - 无障碍服务被系统杀掉后，可重新打开 App 或到设置里重开无障碍；顶部的「自动记账中 / 开启自动记账」会显示当前状态。
@@ -163,7 +163,7 @@ xizhang-github/
 │   ├── tools/                   append_dex.py / append_libs.py
 │   └── build.ps1                构建脚本
 ├── release/XiZhang-v2.8.0.apk   公开版预构建 APK（作者密钥签名）
-├── release/XiZhang-v2.9.0.apk   本地构建版（尚未发布）
+├── release/XiZhang-v2.9.0.apk   预构建 APK（作者密钥签名）
 ├── screenshots/                 演示截图（示例数据，非真实账目）
 ├── scripts/check-secrets.ps1    提交前敏感信息扫描（配合 .githooks/pre-commit）
 ├── .githooks/pre-commit         克隆后 git config core.hooksPath .githooks 启用
