@@ -36,8 +36,9 @@ xizhang-github/
 ├── web/                        网页版界面（也是 APK 里的 assets/web）
 │   ├── index.html              页面骨架：账单 / 日历 / 报告 / 资产 + 弹层
 │   ├── app.js                  状态、渲染、记账/账户/预算逻辑、自动记账桥接
+│   ├── calc.js                 手动记账算式/小票计算内核（UMD，零依赖，按分精确计算）
 │   ├── parser.js               文本解析：金额、商户、分类、日期时间、通知
-│   ├── style.css               全部样式（含银行卡面、清水池日历、图表）
+│   ├── style.css               全部样式（v2.9.0 浅色 Apple 风；含银行卡面、日历、图表）
 │   ├── icon.png / icons/*.png  界面图标
 │   ├── cards/*.jpg             账户卡 AI 插画（鲸鱼娘举卡：icbc / cmb-debit / cmb-credit / alipay / wechat）
 │   └── index.html              网页版可单独在桌面浏览器打开（手动记账）
@@ -93,7 +94,9 @@ xizhang-github/
 ## 4. 网页端（`web/`）
 
 - **页面**：`#pageBill` 账单（本月支出/收入/结余、近 7 日柱状图、明细，支持按月切换与全部/支出/收入/转账筛选）；`#pageCal` 日历（清水池月历：周一起始，每日显示支出，收入日显示 `+x`；点某天看当天流水，水波纹动效）；`#pageReport` 报告（支出+环比、收入/结余/日均、月预算进度、分类环形图、商户 Top6、近 6 个月双柱）；`#pageAssets` 资产（净资产/总资产/总负债 + 账户卡面列表，24 个银行/渠道品牌自动配色与徽标，名字里带「招商银行」「工行」「支付宝」「微信」等会自动匹配，写「尾号 1234」显示尾号；编辑账户弹层内实时预览卡面）。**v2.5.0 磨砂玻璃**：`#pageAssets::before` 三层径向光斑（绿/蓝/橙），`.asset-hero` / `.asset-split-cell` 用 `backdrop-filter: blur()` 半透明毛玻璃 + 白边 + 内高光，`.hero-amount` 渐变数字，`.bankcard` 白边 + 内高光 + 大投影，`.asset-tip` 磨砂胶囊。
+- **v2.9.0 界面重设计**：整体换成浅色 Apple 风（`--bg:#f2f2f7` 类系统灰底、白卡片、统一 `--radius` / 阴影 / 分段控件），首页大数字摘要卡、卡片式日历（月份主标题 + 3 格统计 + 7 列日期）、报告环形图和资产卡保持但收敛装饰；设置页分三组（自动记账 / 帮助与诊断 / 预算与数据），帮助说明收进 `<details class="setting-help">`；卡面风格从设置移出，资产页顶部新增「卡面」按钮打开独立 `#sheetAppearance` 面板。页面功能 ID 与 `localStorage` 数据结构保持兼容，新增 `#sheetAppearance`、`#btnCardStyle` 等。
 - **记账弹层** `#sheetTxn`：支出/收入/转账 分段、金额、商户/来源、分类图标九宫格、入账账户 chips、日期时间、备注、保存/删除；自动记账时标题为「已自动记账」。选「转账」时隐藏分类/商户，显示「转出账户（钱从这出）」「转入账户（钱进这里）」两组 chips，记成 `type:'transfer'`（`accountId` 转出、`toAccountId` 转入、`category:'转账'`、`merchant:'A → B'`）；不计月收入/月支出，日历/报告/商户排行排除转账。
+- **v2.9.0 计算器手动记账**：记账弹层新增 `#txnModeSeg`（单笔算式 / 小票明细）。单笔算式模式用自绘 `#calcPad` 键盘输入到只读 `#txnAmount`（`inputmode="none"`），`window.XiCalc.evaluate` 按分精确求值并实时写入 `#calcResult`；点 `=` 或保存时把算式结果落为 `amount`，备注自动带 `算式：<expr> = ¥<结果>`（用户已有备注保留，追加 `｜算式：…`）；错误（除零 / 不完整 / 语法）在 `#calcHint` 提示并阻止保存，`AC` 清空。`web/calc.js` 是零依赖 UMD 内核（`evaluate / append / hasOperator / format / receiptTotal / normalize`，`MAX_LEN=80`），只用字符串运算与整数分，不依赖 `eval`。编辑已有账目时不显示方式切换与自绘键盘，金额可直接改。小票模式 `#receiptPanel` 里 `#receiptRows` 每行「名称 + 金额（也支持算式）+ 删除」，数值由 `evalReceipt()` 逐项按分求和，显示在 `#receiptTotal`；`#receiptSaveMode` 选「合并一笔」（备注写入 `小票：拿铁 ¥15.00；牛角包 ¥12.90；优惠 -¥5.00`，合计保存）或「拆成多笔」（每个非空项各生成一笔支出/收入，逐项校验正数、分别 `applyAccountDelta`；转账模式不支持拆多笔）。空行忽略，负数优惠行在合并备注里用 `fmtSigned` 显示。
 - **账户余额联动**：`applyAccountDelta(accountId, delta)`——支出减、收入加；编辑账目先回滚旧值再应用新值；删除账目回滚；删除账户会清空关联账目的 `accountId`。转账：`applyAccountDelta(accountId, -amount)` + `applyAccountDelta(toAccountId, +amount)`（信用卡等负债账户余额为负，转入=还款）；编辑转账先回滚旧两账户再应用新；删除转账 A 加回、B 减去；删账户时 `accountId`/`toAccountId` 置空、转账行名回退「转账 · 出/入账户名 → 转入账户」。
 - **卡面风格（v2.7.0）**：`settings.cardStyle`（存 `xizhang.settings.v1`）取 `whale`（默认）或 `text`——`whale` 用 `web/cards/*.jpg`（1400×600）插画卡面：`cardHtml()` 给 `.bankcard` 加 `is-whale` + `--card-art`，CSS 居中 `cover` 铺满（`aspect-ratio: 233/100`）并叠左/底两道 scrim 保证文字可读，同时隐藏旧的 `.bc-logo`/`.bc-chip`；`text` 用品牌渐变底 + `.bc-mark` 首字水印，不带任何官方标志或图案；`CARD_ART` 映射：`icbc`→`cards/icbc.jpg`、`cmb` 按 `cardKind(a)==='信用卡'`→`cmb-credit.jpg` 否则 `cmb-debit.jpg`、`alipay`→`cards/alipay.jpg`、`wechat`→`cards/wechat.jpg`，无图品牌回退旧渐变卡；设置弹层 `#cardStyleSeg` 点选切换（`syncCardStyleSeg()` 同步高亮、即时 `renderAssets()`、toast 提示、重启保留）；导出备份的 `settings.cardStyle` 一并保存。
 - **存储键**（`localStorage`）：`xizhang.transactions.v1`、`xizhang.accounts.v1`、`xizhang.settings.v1`、`xizhang.notify.seen.v1`。设置含 `autoNotify`（v2.8.0 默认开启，仍需用户授予系统通知使用权）、`autoAccess`、`monthlyBudget`。每条交易：`{id,type,amount,category,subcat,merchant,date,time,note,accountId,toAccountId,source,rawText,hash,createdAt}`，其中 `subcat` 可选（字符串 ≤24 字，v2.6.0）。

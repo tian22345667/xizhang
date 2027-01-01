@@ -1,4 +1,4 @@
-/* 汐账 2.1 · 月账单 / 最近7日支出 / 资产 / 支付成功无障碍自动记账（数据全部本机） */
+/* 汐账 2.9 · 月账单 / 日历 / 报告 / 资产 / 算式与小票手动记账 / 自动记账（数据全部本机） */
 (function () {
   'use strict';
   const P = window.XiParser;
@@ -231,6 +231,12 @@
   let toastTimer = null;
   let processing = false;
   let touchStart = null;
+  let txnMode = 'single';        // single：单笔（算式）| receipt：小票明细
+  let receiptRows = [];          // [{id, name, expr}]
+  let activeReceiptId = null;
+  let receiptSaveMode = 'merge'; // merge：合并一笔 | split：拆成多笔
+  let calcOpen = false;
+  let txnCalcExpr = '';          // 按下「=」后保留的原始算式，保存时写入备注
 
   /* ————— 通用 UI ————— */
   function toast(msg, ms) {
@@ -253,7 +259,7 @@
   }
 
   function sheetDomId(id) {
-    return { txn: 'sheetTxn', account: 'sheetAccount', paste: 'sheetPaste', settings: 'sheetSettings' }[id] || id;
+    return { txn: 'sheetTxn', account: 'sheetAccount', paste: 'sheetPaste', settings: 'sheetSettings', appearance: 'sheetAppearance' }[id] || id;
   }
   function openSheet(id) {
     activeSheet = id;
@@ -264,6 +270,8 @@
   }
   function closeSheets() {
     activeSheet = null;
+    calcOpen = false;
+    try { syncCalcPad(); } catch (e) {}
     $('#overlay').classList.remove('show');
     $$('.sheet').forEach((s) => s.classList.remove('open'));
     document.body.style.overflow = '';
@@ -325,7 +333,7 @@
       listEl.style.display = 'none';
       emptyEl.hidden = false;
       emptyEl.querySelector('.empty-title').textContent = monthTxns.length ? '这个筛选下没有账目' : '这个月还没有记账';
-      emptyEl.querySelector('.empty-sub').innerHTML = monthTxns.length ? '换一个筛选看看。' : '开启后台自动记账，支付通知会自动记下来；<br>也可以点下方「+」手动记一笔。';
+      emptyEl.querySelector('.empty-sub').innerHTML = monthTxns.length ? '换一个筛选看看。' : '开启自动记账后，支付成功会自动记好一笔；<br>也可以点下方「+」，用算式或小票手动记一笔。';
     } else {
       listEl.style.display = '';
       emptyEl.hidden = true;
@@ -522,7 +530,8 @@
       const o = byDay[d] || (byDay[d] = { exp: 0, inc: 0 });
       if (t.type === 'income') { o.inc += t.amount; mInc += t.amount; mCnt++; }
       else if (t.type === 'expense') { o.exp += t.amount; mExp += t.amount; mCnt++; }
-      // 转账只在日历上留个「有账」的点，不计入当天/当月支出收入
+      // 转账不计入收入/支出，但也是当天的一笔账：月份笔数、当天「N 笔」保持一致。
+      else mCnt++;
     });
     if (calSel && String(calSel).slice(0, 7) !== calMonth) calSel = '';
     if (!calSel) {
@@ -788,6 +797,194 @@
   }
 
   /* ————— 账单编辑 ————— */
+  /* ————— 算式计算器 / 小票明细 ————— */
+  function calcLib() {
+    return (window.XiCalc && typeof window.XiCalc.evaluate === 'function') ? window.XiCalc : null;
+  }
+  function evalExpr(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return { ok: false, reason: 'empty' };
+    const C = calcLib();
+    if (C) {
+      try { return C.evaluate(s); } catch (e) {}
+    }
+    const n = parseAmount(s);
+    if (isFinite(n)) return { ok: true, value: round2(n), cents: Math.round(n * 100) };
+    return { ok: false, reason: 'syntax' };
+  }
+  function exprHasOperator(raw) {
+    const C = calcLib();
+    if (C && typeof C.hasOperator === 'function') {
+      try { return !!C.hasOperator(raw); } catch (e) {}
+    }
+    return /[+\-−×÷*/]/.test(String(raw || ''));
+  }
+  function calcErrorText(res) {
+    const r = res && res.reason;
+    if (r === 'empty') return '';
+    if (r === 'incomplete') return '继续输入…';
+    if (r === 'divide-by-zero') return '不能除以 0';
+    if (r === 'too-long') return '算式太长啦';
+    if (r === 'unavailable') return '计算器组件没有加载';
+    return '算式格式不对';
+  }
+  function newReceiptRow(name, expr) {
+    return { id: uid('r'), name: String(name || ''), expr: String(expr || '') };
+  }
+  function ensureReceiptRows() {
+    if (!receiptRows.length) receiptRows.push(newReceiptRow());
+    if (!activeReceiptId || !receiptRows.some((r) => r.id === activeReceiptId)) activeReceiptId = receiptRows[0].id;
+  }
+  function evalReceipt() {
+    let cents = 0;
+    for (const r of receiptRows) {
+      const raw = String(r.expr || '').trim();
+      if (!raw) continue;
+      const ev = evalExpr(raw);
+      if (!ev.ok) return { ok: false, reason: ev.reason || 'syntax' };
+      cents += Math.round(Number(ev.cents) || 0);
+    }
+    return { ok: true, cents, value: cents / 100 };
+  }
+  function updateCalcResult() {
+    const el = $('#calcResult');
+    if (!el) return;
+    el.classList.remove('err');
+    if (txnMode !== 'single') { el.textContent = ''; return; }
+    const raw = String(($('#txnAmount') || {}).value || '').trim();
+    if (!raw) { el.textContent = ''; return; }
+    const res = evalExpr(raw);
+    if (res.ok) {
+      el.textContent = '= ' + fmtMoney(res.value);
+    } else {
+      if (res.reason !== 'incomplete' && res.reason !== 'empty') el.classList.add('err');
+      el.textContent = calcErrorText(res) || '继续输入…';
+    }
+  }
+  function updateReceiptTotal() {
+    const el = $('#receiptTotal');
+    if (!el) return;
+    const res = evalReceipt();
+    el.textContent = res.ok ? fmtMoney(res.value) : '—';
+  }
+  function renderReceiptRows() {
+    ensureReceiptRows();
+    const box = $('#receiptRows');
+    if (!box) return;
+    box.innerHTML = receiptRows.map((r, i) =>
+      '<div class="receipt-row" data-rid="' + escapeHtml(r.id) + '">' +
+        '<input type="text" class="rcpt-name" data-rcpt-name="' + escapeHtml(r.id) + '" value="' + escapeHtml(r.name) + '" placeholder="项目名称" autocomplete="off" aria-label="第' + (i + 1) + '项名称">' +
+        '<input type="text" class="rcpt-amt' + (r.id === activeReceiptId ? ' active' : '') + '" data-rcpt-amt="' + escapeHtml(r.id) + '" value="' + escapeHtml(r.expr) + '" placeholder="金额" inputmode="none" readonly autocomplete="off" aria-label="第' + (i + 1) + '项金额或算式">' +
+        '<button type="button" class="rcpt-del" data-rcpt-del="' + escapeHtml(r.id) + '" aria-label="删除第' + (i + 1) + '项"' + (receiptRows.length <= 1 ? ' disabled' : '') + '>×</button>' +
+      '</div>').join('');
+    updateReceiptTotal();
+  }
+  function updateReceiptRowValue(row) {
+    if (!row) return;
+    const inp = $('#receiptRows [data-rcpt-amt="' + row.id + '"]');
+    if (inp) inp.value = row.expr;
+    updateReceiptTotal();
+  }
+  function syncCalcPad() {
+    const pad = $('#calcPad');
+    if (pad) pad.hidden = !calcOpen;
+    $$('#receiptRows .rcpt-amt').forEach((el) => el.classList.toggle('active', txnMode === 'receipt' && el.getAttribute('data-rcpt-amt') === activeReceiptId));
+  }
+  function openCalcPad(rowId) {
+    if (txnType === 'transfer' && txnMode === 'receipt') txnMode = 'single';
+    calcOpen = true;
+    if (txnMode === 'receipt') {
+      ensureReceiptRows();
+      if (rowId && receiptRows.some((r) => r.id === rowId)) activeReceiptId = rowId;
+      renderReceiptRows();
+      setTimeout(() => {
+        const el = $('#receiptRows [data-rcpt-amt="' + activeReceiptId + '"]');
+        if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+      }, 80);
+    }
+    syncCalcPad();
+  }
+  function closeCalcPad() {
+    calcOpen = false;
+    syncCalcPad();
+    const res = $('#calcResult');
+    if (res) res.classList.remove('err');
+  }
+  function syncTxnModeUI() {
+    if (editingTxnId || txnType === 'transfer') txnMode = 'single';
+    const wrap = $('#txnModeWrap');
+    if (wrap) wrap.hidden = !!editingTxnId || txnType === 'transfer';
+    $$('#txnModeSeg button').forEach((b) => {
+      const on = b.getAttribute('data-txn-mode') === txnMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const display = $('#calcDisplay'), receipt = $('#receiptPanel'), hint = $('#calcHint');
+    if (display) display.hidden = txnMode !== 'single';
+    if (receipt) receipt.hidden = txnMode !== 'receipt';
+    if (hint) hint.hidden = txnMode !== 'single';
+    $$('#receiptSaveMode button').forEach((b) => {
+      const on = b.getAttribute('data-save-mode') === receiptSaveMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (txnMode === 'receipt') {
+      ensureReceiptRows();
+      renderReceiptRows();
+    }
+    updateCalcResult();
+    updateReceiptTotal();
+    syncCalcPad();
+  }
+  function setTxnMode(mode) {
+    if (mode !== 'receipt') mode = 'single';
+    if (mode === 'receipt' && (editingTxnId || txnType === 'transfer')) mode = 'single';
+    if (txnMode === mode) {
+      if (mode === 'receipt') openCalcPad(activeReceiptId);
+      return;
+    }
+    txnMode = mode;
+    calcOpen = txnMode === 'receipt';
+    syncTxnModeUI();
+  }
+  function pressCalcKey(key) {
+    const C = calcLib();
+    if (!C) { toast('计算器组件没加载，先重启一下汐账'); return; }
+    if (txnMode === 'receipt') {
+      ensureReceiptRows();
+      let row = receiptRows.find((r) => r.id === activeReceiptId);
+      if (!row) { row = receiptRows[0]; activeReceiptId = row.id; }
+      if (key === '=') {
+        const res = evalExpr(row.expr);
+        if (res.ok) closeCalcPad(); else updateReceiptTotal();
+        return;
+      }
+      try { row.expr = C.append(row.expr, key); } catch (e) { return; }
+      updateReceiptRowValue(row);
+      syncCalcPad();
+      return;
+    }
+    const input = $('#txnAmount');
+    if (key === '=') {
+      const raw = String(input.value || '').trim();
+      const res = evalExpr(raw);
+      if (res.ok) {
+        if (exprHasOperator(raw)) {
+          txnCalcExpr = raw;
+          input.value = C.format ? C.format(res.value) : String(res.value);
+        }
+        updateCalcResult();
+        closeCalcPad();
+      } else {
+        updateCalcResult();
+      }
+      return;
+    }
+    txnCalcExpr = '';
+    try { input.value = C.append(String(input.value || ''), key); } catch (e) { return; }
+    updateCalcResult();
+  }
+
   function renderTxnCats() {
     if (txnType === 'transfer') {
       $('#txnCats').innerHTML = '';
@@ -849,6 +1046,7 @@
     if (mf) mf.hidden = tr;
     if (cf) cf.hidden = tr;
     if (tf) tf.hidden = !tr;
+    syncTxnModeUI();
   }
 
   function openTxnSheet(txn, prefill, meta) {
@@ -860,6 +1058,13 @@
     txnType = data.type === 'income' ? 'income' : (data.type === 'transfer' ? 'transfer' : 'expense');
     txnCat = txnType === 'transfer' ? '转账' : validCat(txnType, data.category || (txnType === 'income' ? '其他收入' : '餐饮'));
     txnSubcat = txnType === 'transfer' ? '' : String(data.subcat || '').slice(0, 24);
+    txnMode = 'single';
+    receiptRows = [];
+    activeReceiptId = null;
+    receiptSaveMode = 'merge';
+    txnCalcExpr = '';
+    // 全新手记：直接弹出算式键盘；编辑旧账 / 自动记账 / 粘贴识别先不弹，避免遮住金额。
+    calcOpen = !txn && !prefill;
     // 编辑已有账目沿用它的账户；自动识别/文本识别时先按内容猜一个；手动记一笔默认不关联。
     if (txn) txnAccountId = (data.accountId && accounts.some((a) => a.id === data.accountId)) ? data.accountId : '';
     else if (prefill) txnAccountId = guessAccountId('', (meta && meta.rawText) || '');
@@ -880,13 +1085,13 @@
     renderTxnSubcats();
     renderTxnAccounts();
     renderTxnToAccounts();
+    renderReceiptRows();
+    syncTxnModeUI();
+    updateCalcResult();
     openSheet('txn');
-    if (!txn) setTimeout(() => { try { $('#txnAmount').focus(); } catch (e) {} }, 300);
   }
 
   function saveTxn() {
-    const amount = parseAmount($('#txnAmount').value);
-    if (!(amount > 0)) { toast('先填一个正确的金额'); return; }
     const date = /^\d{4}-\d{2}-\d{2}$/.test($('#txnDate').value) ? $('#txnDate').value : todayStr();
     const time = /^\d{2}:\d{2}$/.test($('#txnTime').value) ? $('#txnTime').value : '';
     const note = $('#txnNote').value.trim();
@@ -897,7 +1102,76 @@
       if (txnAccountId === txnToId) { toast('转出和转入不能是同一个账户'); return; }
     }
     const transferTo = txnType === 'transfer' ? txnToId : '';
-    const merchant = txnType === 'transfer' ? (accountName(txnAccountId) + ' → ' + accountName(transferTo)) : ($('#txnMerchant').value.trim() || txnCat);
+    const mainMerchant = txnType === 'transfer' ? '' : $('#txnMerchant').value.trim();
+    let amount = 0;
+    let autoNote = note;
+    let receiptMerchant = '';
+    if (txnMode === 'receipt' && !editingTxnId) {
+      ensureReceiptRows();
+      const items = [];
+      for (let i = 0; i < receiptRows.length; i++) {
+        const r = receiptRows[i];
+        const name = String(r.name || '').trim();
+        const raw = String(r.expr || '').trim();
+        if (!raw) {
+          if (name) {
+            activeReceiptId = r.id; renderReceiptRows(); openCalcPad(r.id);
+            toast('第 ' + (i + 1) + ' 项还没填金额');
+            return;
+          }
+          continue;
+        }
+        const ev = evalExpr(raw);
+        if (!ev.ok) {
+          activeReceiptId = r.id; renderReceiptRows(); openCalcPad(r.id);
+          toast('第 ' + (i + 1) + ' 项：' + (calcErrorText(ev) || '算式还没写完'));
+          return;
+        }
+        items.push({ name, cents: Math.round(Number(ev.cents) || 0), value: Math.round(Number(ev.cents) || 0) / 100 });
+      }
+      if (!items.length) { toast('小票里还没有金额'); return; }
+      if (receiptSaveMode === 'split') {
+        if (items.length < 2) { toast('拆成多笔至少要有 2 个有金额的项目'); return; }
+        if (items.some((it) => it.cents <= 0)) { toast('拆成多笔时，每一项都要大于 0 元（优惠可以合并记或写在备注里）'); return; }
+        items.forEach((it, idx) => {
+          const tx = {
+            id: uid(), type: txnType, amount: round2(it.value), category: txnCat, subcat: subcat,
+            merchant: it.name || mainMerchant || '未命名支出', date, time, note, accountId: txnAccountId || '',
+            toAccountId: '', source: pendingSource || 'manual', rawText: pendingRaw || '', hash: '',
+            createdAt: Date.now() + idx
+          };
+          txns.unshift(tx);
+          applyAccountDelta(tx, 1);
+        });
+        saveTxns(); saveAccounts();
+        closeSheets(); renderAll();
+        toast('已按小票记 ' + items.length + ' 笔');
+        return;
+      }
+      const totalCents = items.reduce((s, it) => s + it.cents, 0);
+      if (!(totalCents > 0)) { toast('小票合计要大于 0'); return; }
+      amount = totalCents / 100;
+      receiptMerchant = (items.find((it) => it.name) || {}).name || '';
+      const detail = items.map((it) => (it.name || '项目') + ' ' + fmtSigned(it.value)).join('；');
+      autoNote = note ? (note + '｜小票：' + detail) : ('小票：' + detail);
+    } else {
+      const raw = String($('#txnAmount').value || '').trim();
+      const ev = evalExpr(raw);
+      if (!ev.ok || !(ev.value > 0)) {
+        toast(!ev.ok ? (calcErrorText(ev) || '算式还没写完') : '金额要大于 0');
+        if (!calcOpen) openCalcPad();
+        return;
+      }
+      amount = ev.value;
+      if (txnCalcExpr && exprHasOperator(txnCalcExpr)) {
+        const prev = evalExpr(txnCalcExpr);
+        if (prev.ok && Math.abs(prev.value - amount) < 0.005) {
+          const formulaNote = '算式：' + txnCalcExpr + ' = ' + fmtMoney(amount);
+          autoNote = note ? (note + '｜' + formulaNote) : formulaNote;
+        }
+      }
+    }
+    const merchant = txnType === 'transfer' ? (accountName(txnAccountId) + ' → ' + accountName(transferTo)) : (mainMerchant || receiptMerchant || txnCat);
     const category = txnType === 'transfer' ? '转账' : txnCat;
     if (editingTxnId) {
       const t = txns.find((x) => x.id === editingTxnId);
@@ -905,7 +1179,7 @@
         // 先撤销旧值对账户余额的影响，再按新值记账（改金额/改类型/改账户都能算对）
         applyAccountDelta(t, -1);
         t.type = txnType; t.amount = round2(amount); t.category = category; t.subcat = subcat;
-        t.merchant = merchant; t.date = date; t.time = time; t.note = note;
+        t.merchant = merchant; t.date = date; t.time = time; t.note = autoNote;
         t.accountId = txnAccountId || '';
         t.toAccountId = transferTo;
         applyAccountDelta(t, 1);
@@ -916,7 +1190,7 @@
     } else {
       const tx = {
         id: uid(), type: txnType, amount: round2(amount), category: category, subcat: subcat,
-        merchant, date, time, note, accountId: txnAccountId || '', toAccountId: transferTo, source: pendingSource || 'manual',
+        merchant, date, time, note: autoNote, accountId: txnAccountId || '', toAccountId: transferTo, source: pendingSource || 'manual',
         rawText: pendingRaw || '', hash: '', createdAt: Date.now()
       };
       txns.unshift(tx);
@@ -1286,7 +1560,7 @@
     }
   }
   function exportBackup() {
-    const data = { app: '汐账', version: '2.8.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
+    const data = { app: '汐账', version: '2.9.0', exportedAt: new Date().toISOString(), transactions: txns, accounts: accounts, settings: settings };
     const content = JSON.stringify(data, null, 2);
     const now = new Date();
     const name = '汐账备份-' + todayStr() + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
@@ -1309,6 +1583,8 @@
     $$('.tab').forEach((tab) => tab.addEventListener('click', () => showPage(tab.dataset.tab)));
     $('#btnSettings').addEventListener('click', openSettings);
     $('#btnSettings2').addEventListener('click', openSettings);
+    const btnCardStyle = $('#btnCardStyle');
+    if (btnCardStyle) btnCardStyle.addEventListener('click', () => { syncCardStyleSeg(); openSheet('appearance'); });
     $('#autoPill').addEventListener('click', () => {
       if (hasAccessBridge() && (!accessGranted() || !accessConnected())) grantAccess();
       else openSettings();
@@ -1344,6 +1620,62 @@
     $('#overlay').addEventListener('click', closeSheets);
     $$('[data-close]').forEach((btn) => btn.addEventListener('click', closeSheets));
     $('#txnSave').addEventListener('click', saveTxn);
+    const txnAmountEl = $('#txnAmount');
+    if (txnAmountEl) txnAmountEl.addEventListener('click', () => openCalcPad());
+    const txnModeSeg = $('#txnModeSeg');
+    if (txnModeSeg) txnModeSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-txn-mode]'); if (!b) return;
+      setTxnMode(b.dataset.txnMode);
+    });
+    const receiptRowsEl = $('#receiptRows');
+    if (receiptRowsEl) {
+      receiptRowsEl.addEventListener('input', (e) => {
+        const inp = e.target.closest('[data-rcpt-name]'); if (!inp) return;
+        const row = receiptRows.find((r) => r.id === inp.getAttribute('data-rcpt-name'));
+        if (row) row.name = inp.value;
+      });
+      receiptRowsEl.addEventListener('click', (e) => {
+        const del = e.target.closest('.rcpt-del');
+        if (del) {
+          if (receiptRows.length <= 1) return;
+          const rid = del.getAttribute('data-rcpt-del');
+          receiptRows = receiptRows.filter((r) => r.id !== rid);
+          if (activeReceiptId === rid) activeReceiptId = null;
+          ensureReceiptRows();
+          renderReceiptRows();
+          syncCalcPad();
+          return;
+        }
+        const amt = e.target.closest('.rcpt-amt');
+        if (amt) openCalcPad(amt.getAttribute('data-rcpt-amt'));
+      });
+    }
+    const btnAddReceiptItem = $('#btnAddReceiptItem');
+    if (btnAddReceiptItem) btnAddReceiptItem.addEventListener('click', () => {
+      const row = newReceiptRow();
+      receiptRows.push(row);
+      activeReceiptId = row.id;
+      renderReceiptRows();
+      openCalcPad(row.id);
+    });
+    const receiptSaveModeEl = $('#receiptSaveMode');
+    if (receiptSaveModeEl) receiptSaveModeEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-save-mode]'); if (!b) return;
+      receiptSaveMode = b.dataset.saveMode === 'split' ? 'split' : 'merge';
+      syncTxnModeUI();
+    });
+    const calcPadEl = $('#calcPad');
+    if (calcPadEl) calcPadEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-key]'); if (!b) return;
+      pressCalcKey(b.getAttribute('data-key'));
+    });
+    const sheetTxnEl = $('#sheetTxn');
+    if (sheetTxnEl) sheetTxnEl.addEventListener('focusin', (e) => {
+      const t = e.target;
+      if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) return;
+      if (t.id === 'txnAmount' || (t.classList && t.classList.contains('rcpt-amt'))) return;
+      if (calcOpen) closeCalcPad();
+    });
     $('#acctSave').addEventListener('click', saveAcct);
     $('#txnTypeSeg').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-type]'); if (!b) return;
@@ -1524,6 +1856,7 @@
   }
 
   window.onAndroidBack = function () {
+    if (activeSheet === 'txn' && calcOpen) { closeCalcPad(); return true; }
     if (activeSheet) { closeSheets(); return true; }
     if (currentPage !== 'bill') { showPage('bill'); return true; }
     return false;
